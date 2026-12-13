@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>(k)noway toggle animation</title>
+<meta name="claude:search" content="A 2.5 second brand animation for (k)noway where a physical lever toggle switch flips from off to on with a mechanical click and turns no way into (k)noway: the (k) mark pushes out from under the switch and the w slides to join no. Built from the real logo glyphs. Play, replay, scrub, toggle sound, switch format and colours, export MP4 with the click or GIF.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600&display=swap" rel="stylesheet">
+</head>
+<body>
+<main id="app"></main>
+<script src="logo-data.js"></script>
+<script src="engine.js"></script>
+<script>
+{
+/* (k)noway toggle animation: 2.5 s. A lever switch flips OFF → ON and the flip
+   drives the type: (k) pushes out from under the switch, the w joins no.
+   Everything here is the timeline; drawing, sound and export live in engine.js. */
+const { bezier, prog, MARK, TEXT } = Knoway;
+
+const ease = {
+  io:     bezier(0.75, 0, 0.25, 1),
+  w:      bezier(0.80, 0, 0.10, 1),
+  out:    bezier(0.20, 0.8, 0.2, 1),
+  strain: bezier(0.45, 0, 0.85, 0.6),  // pressure building against the detent
+};
+const GAP = 52, K_STAGGER = 0.03, SEP = 10;
+const ANGLE = { off: -32, strain: -24, over: 35, on: 30 }; // degrees from upright
+const CLICK = 1.08;                                        // the lever hits its stop
+
+const TL = {
+  appear:  [0.00, 0.25],   // no way + switch (OFF)
+  strain:  [0.50, 0.98],   // lever resists, creeping toward centre
+  snap:    [0.98, CLICK],  // past the detent it snaps over, accelerating
+  settle:  [CLICK, 1.24],  // tiny overshoot settles on ON
+  lime:    [1.02, 1.09],   // lever turns lime as it lands
+  recoil:  [CLICK, 1.20],  // the whole switch dips with the impact
+  kIn:     [CLICK, 1.42],  // (k) pushes out from under the switch
+  sep:     [1.12, 1.22],
+  wMove:   [1.16, 1.56],
+  noShift: [1.16, 1.62],
+  aMove:   [1.24, 1.68],
+  yMove:   [1.30, 1.76],   // locked by 1.8, held to 2.5
+};
+const P3 = { p1: 'noShift', k: 'noShift', p2: 'noShift', n: 'noShift', o: 'noShift', w: 'wMove', a: 'aMove', y: 'yMove' };
+const K_ORDER = ['p2', 'k', 'p1'];  // the piece that travels farthest leaves first
+const P2_RIGHT = 43;     // ink right edge of ")" from its origin (logo units)
+
+function leverAngle(t) {
+  if (t < TL.strain[0]) return ANGLE.off;
+  if (t < TL.snap[0]) return ANGLE.off + (ANGLE.strain - ANGLE.off) * ease.strain(prog(t, TL.strain));
+  if (t < TL.snap[1]) { const p = prog(t, TL.snap); return ANGLE.strain + (ANGLE.over - ANGLE.strain) * p * p; }
+  return ANGLE.over + (ANGLE.on - ANGLE.over) * ease.out(prog(t, TL.settle));
+}
+
+function frame(t, { s1, s2, f }) {
+  const e2 = ease.io(prog(t, TL.kIn)), eN = ease.io(prog(t, TL.noShift));
+  const swX = s1.sw + (s2.sw - s1.sw) * e2 + (f.sw - s2.sw) * eN;
+  const edge = swX + Knoway.SW.plateW / 2;                     // the (k) is hidden until it clears the switch
+  const kTravel = s2.x.p2 + P2_RIGHT - (s2.sw + Knoway.SW.plateW / 2);
+  const glyphs = {};
+  for (const id of [...MARK, ...TEXT]) {
+    const e3 = (id === 'w' ? ease.w : ease.io)(prog(t, TL[P3[id]]));
+    let x, alpha = 1;
+    if (MARK.includes(id)) {
+      const p = prog(t, [TL.kIn[0] + K_ORDER.indexOf(id) * K_STAGGER, TL.kIn[1]]);
+      x = swX + (s2.x[id] - s2.sw) - kTravel * (1 - ease.io(p));  // slides out from behind the switch
+      alpha = 1;
+    } else {
+      x = s1.x[id] + (s2.x[id] - s1.x[id]) * e2 + (f.x[id] - s2.x[id]) * e3;
+      if (id === 'a' || id === 'y') x += SEP * ease.io(prog(t, TL.sep)) * (1 - e3);
+    }
+    glyphs[id] = { x, alpha };
+  }
+  return {
+    scale: 0.96 + 0.04 * ease.out(prog(t, TL.appear)),
+    alpha: prog(t, [0, 0.08]),
+    glyphs,
+    markClip: edge,
+    sw: {
+      x: swX,
+      angle: leverAngle(t),
+      on: ease.io(prog(t, TL.lime)),
+      recoil: t >= CLICK ? 2.5 * Math.sin(Math.PI * prog(t, TL.recoil)) : 0,
+    },
+  };
+}
+
+Knoway.mount({
+  label: 'A switch flips and no way becomes (k)noway',
+  fileBase: 'knoway-toggle',
+  duration: 2.5,
+  palette: 'dark',
+  toggle: true,
+  clickAt: CLICK,
+  layouts: {
+    s1: { ids: TEXT, gap: GAP, sw: true },
+    s2: { ids: [...MARK, ...TEXT], gap: GAP, sw: true },
+    f:  { ids: [...MARK, ...TEXT], sw: true },
+  },
+  frame,
+});
+}
+</script>
+</body>
+</html>

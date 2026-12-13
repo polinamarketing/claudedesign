@@ -3,532 +3,75 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>(k)noway kinetic type</title>
-<meta name="claude:search" content="A kinetic typography animation for the brand (k)noway on a black 16:9 stage. The phrase NO WAY gains the lime (k) logo mark, then the W slides out of WAY and docks after NO to spell (k)NOWAY. Play, pause, scrub and replay the loop, and export it as an MP4 video or GIF. A motion logo sting, brand intro or type animation.">
+<title>(k)noway logo animation</title>
+<meta name="claude:search" content="A 2.5 second kinetic logo animation for the brand (k)noway, built from the real logo glyphs. The words no way scale in, the (k) mark slides in, and the w leaves way to dock after no, spelling (k)noway. Play, scrub, replay, switch between 16:9 and 4:5 and between logo colours and a dark look, and export MP4 or GIF. A logo sting or brand signature.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:ital,wght@0,500;0,600;1,800&display=block" rel="stylesheet">
-<style>
-:root{color-scheme:dark;--page:#0a0a0a;--stage:#111111;--ink:#f2f2f2;--dim:#8a8a8a;--line:#262626;--lime:#E2F482}
-*{box-sizing:border-box;min-width:0}
-html,body{height:100%}
-body{margin:0;background:var(--page);color:var(--ink);font:500 15px/1.4 Inter,system-ui,sans-serif;overflow-x:clip}
-main{min-height:100%;display:flex;flex-direction:column;justify-content:center;gap:18px;padding:16px}
-.stage{width:min(100%,calc((100dvh - 150px)*16/9));min-width:min(100%,320px);aspect-ratio:16/9;margin-inline:auto;background:var(--stage)}
-svg{display:block;width:100%;height:100%}
-.bar{width:min(100%,calc((100dvh - 150px)*16/9));min-width:min(100%,320px);margin-inline:auto;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
-button{font:600 14px/1 Inter,system-ui,sans-serif;color:var(--ink);background:#1b1b1b;border:0;border-radius:999px;height:44px;padding:0 18px;cursor:pointer}
-button:hover{background:#252525}
-button:disabled{opacity:.45;cursor:default}
-button.icon{width:44px;padding:0;display:grid;place-items:center}
-button.go{background:var(--lime);color:#111}
-button.go:hover{background:#eef9a8}
-button:focus-visible,input:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
-.scrub{flex:1 1 220px;display:flex;align-items:center;gap:10px}
-input[type=range]{flex:1;accent-color:var(--lime);height:44px;margin:0}
-.time{font-variant-numeric:tabular-nums;color:var(--dim);min-width:84px;text-align:right}
-label.loop{display:flex;align-items:center;gap:8px;color:var(--dim);height:44px;cursor:pointer}
-label.loop input{width:18px;height:18px;accent-color:var(--lime);margin:0}
-.exp{display:flex;gap:8px;margin-inline-start:auto}
-.status{width:100%;color:var(--dim);font-size:13px;min-height:18px}
-.status b{color:var(--lime);font-weight:600}
-@media (max-width:600px){.exp{margin-inline-start:0}}
-</style>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600&display=swap" rel="stylesheet">
 </head>
 <body>
-<main>
-  <div class="stage">
-    <svg id="svg" viewBox="0 0 1920 1080" role="img" aria-label="NO WAY becomes (k)NOWAY">
-      <rect width="1920" height="1080" fill="#111111"/>
-      <g id="type" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-style="italic" font-weight="800" font-size="200"></g>
-    </svg>
-  </div>
-
-  <div class="bar">
-    <button id="play" class="icon" aria-label="Pause" title="Play / pause (Space)">
-      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path id="playIcon" fill="currentColor" d="M3 2h3.5v12H3zM9.5 2H13v12H9.5z"/></svg>
-    </button>
-    <button id="replay" title="Replay (R)">Replay</button>
-    <div class="scrub">
-      <input id="scrub" type="range" min="0" max="6.8" step="0.001" value="0" aria-label="Timeline">
-      <span id="time" class="time">0.00 / 6.80s</span>
-    </div>
-    <label class="loop"><input id="loop" type="checkbox" checked> Loop</label>
-    <div class="exp">
-      <button id="mp4" class="go">Export MP4</button>
-      <button id="gif">Export GIF</button>
-    </div>
-    <div id="status" class="status" aria-live="polite">Loading Inter…</div>
-  </div>
-</main>
-
+<main id="app"></main>
+<script src="logo-data.js"></script>
+<script src="engine.js"></script>
 <script>
 {
-/* ================================================================
-   CONFIG: everything you would want to tweak lives here.
-   Sizes are in px on the 1920×1080 stage; spacing values are in em.
-   ================================================================ */
-const CFG = {
-  W: 1920, H: 1080,
-  bg: '#111111', ink: '#FFFFFF', accent: '#E2F482',
-  family: "Inter, 'Helvetica Neue', Arial, sans-serif",
-  weight: 800, size: 200,
-  track: -0.01,      // letter spacing (em)
-  gap: 0.42,         // word space in "NO WAY" (em): the distance the W crosses
-  markHeight: 0.80,  // height of the logo's k stem (em); Inter's cap height is ~0.73em
-  markGap: 0.14,     // space between the (k) mark and N (em)
-  markSkew: 0,       // degrees; e.g. 10 to lean the mark with the italic. 0 keeps the logo as drawn.
-  kTravel: 1.6,      // how far the (k) slides in from (em)
-  kStagger: 0.07,    // s between ")", "K", "(" starting to move
-  sep: 0.07,         // em that AY nudges right as the W breaks away
-  fps: 60,           // MP4 frame rate
-  gifFps: 25, gifScale: 0.5,
-};
+/* (k)noway logo animation: 2.5 s, NO WAY → (K)NO WAY → (K)NOWAY.
+   Everything here is the timeline; drawing and export live in engine.js. */
+const { bezier, prog, MARK, TEXT } = Knoway;
 
-/* Timeline in seconds. One deterministic clock: frame(t) is a pure function of t. */
-const TL = {
-  fadeIn:  [0.00, 0.50],
-  kIn:     [1.40, 2.45],   // (k) enters, NO WAY makes room so the line stays centred
-  sep:     [3.10, 3.45],   // AY eases away: the W detaches from its word
-  noShift: [3.25, 4.60],   // (k)NO glides right to keep the lockup centred
-  wMove:   [3.25, 4.40],   // the W travels into the gap after NO
-  aMove:   [3.50, 4.60],   // A follows, closing the gap…
-  yMove:   [3.56, 4.66],   // …and Y a beat later
-  fadeOut: [6.30, 6.80],   // final lockup holds 4.66 → 6.30
-  end: 6.80,
-};
-
-/* ---------- easing: CSS-style cubic-bezier ---------- */
-function bezier(x1, y1, x2, y2) {
-  const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
-  const cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
-  const X = s => ((ax * s + bx) * s + cx) * s;
-  const Y = s => ((ay * s + by) * s + cy) * s;
-  const dX = s => (3 * ax * s + 2 * bx) * s + cx;
-  return x => {
-    if (x <= 0) return 0; if (x >= 1) return 1;
-    let s = x;
-    for (let i = 0; i < 8; i++) { const d = dX(s); if (Math.abs(d) < 1e-6) break; s -= (X(s) - x) / d; }
-    s = Math.min(1, Math.max(0, s));
-    return Y(s);
-  };
-}
 const ease = {
-  io:   bezier(0.65, 0, 0.35, 1),   // general smooth in-out
-  move: bezier(0.70, 0, 0.20, 1),   // the W: decisive start, long soft landing
-  fade: bezier(0.40, 0, 0.20, 1),
+  io:   bezier(0.75, 0, 0.25, 1),   // snappy in-out
+  w:    bezier(0.80, 0, 0.10, 1),   // the W: quick launch, precise landing
+  out:  bezier(0.20, 0.8, 0.2, 1),  // scale-in
 };
-const prog = (t, [a, b]) => Math.min(1, Math.max(0, (t - a) / (b - a)));
+const GAP = 52;          // word space in "no way", logo units: the distance the w crosses
+const K_TRAVEL = 160;    // how far the (k) slides in from
+const K_STAGGER = 0.035; // ")" leads, then "k", then "("
+const SEP = 10;          // "ay" flinches right as the w breaks away
 
-/* ---------- the (k) mark, traced from the brand logo ----------
-   Logo units: the k stem runs from y 372 (top) to 885 (baseline). Brackets are
-   round-capped strokes, so their terminals stay perfectly circular at any size. */
-const MARK = {
-  p1: { x0: 265, stroke: 84, d: 'M440 455C350 475 307 560 307 652C307 745 365 800 470 863' },
-  k:  { x0: 551, d: 'M551 372H648V676L796 538H917L742 700L924 885H801L676 763L648 789V885H551Z' },
-  p2: { x0: 936, stroke: 84, d: 'M1006 452C1085 462 1110 545 1110 640C1110 750 1080 825 978 860' },
+const TL = {
+  appear:  [0.00, 0.40],   // no way, subtle scale-in
+  kIn:     [0.40, 0.80],   // (k) slides in, no way makes room
+  sep:     [0.80, 0.92],   // w detaches
+  wMove:   [0.84, 1.34],   // w travels left
+  noShift: [0.84, 1.44],   // (k)no recentres
+  aMove:   [0.92, 1.50],   // a closes the gap…
+  yMove:   [0.98, 1.58],   // …y a beat later; locked by 1.6, held to 2.5
 };
-const MARK_X0 = 265, MARK_X1 = 1152, MARK_BASE = 885, MARK_STEM = 885 - 372;
-const markScale = () => CFG.markHeight * CFG.size / MARK_STEM;
-for (const id in MARK) MARK[id].path = new Path2D(MARK[id].d);
-
-/* ---------- glyphs: each one is a single persistent element ---------- */
-const GLYPHS = [
-  { id: 'p1', k: true }, { id: 'k', k: true }, { id: 'p2', k: true },
-  { id: 'n', ch: 'N' }, { id: 'o', ch: 'O' }, { id: 'w', ch: 'W' }, { id: 'a', ch: 'A' }, { id: 'y', ch: 'Y' },
-];
-const CH = Object.fromEntries(GLYPHS.map(g => [g.id, g.ch]));
-const fontStr = (px = CFG.size) => `italic ${CFG.weight} ${px}px ${CFG.family}`;
-
-const mctx = document.createElement('canvas').getContext('2d');
-const measure = s => { mctx.font = fontStr(); return mctx.measureText(s); };
-
-/* Lay out a sequence of glyph ids (' ' = word gap) centred on the stage.
-   Positions come from canvas text metrics, so kerning pairs are honoured. */
-function layout(seq) {
-  const em = CFG.size, tr = CFG.track * em, pos = {};
-  let x = 0, seg = [], inkL = null;
-  if (seq[0] === 'MARK') {               // the logo mark keeps its own internal spacing
-    const ms = markScale();
-    for (const id in MARK) pos[id] = (MARK[id].x0 - MARK_X0) * ms;
-    seq = seq.slice(1);
-    inkL = 0;
-    x = (MARK_X1 - MARK_X0) * ms + CFG.markGap * em + measure(CH[seq[0]]).actualBoundingBoxLeft;
-  }
-  const flush = () => {
-    const s = seg.map(id => CH[id]).join('');
-    seg.forEach((id, j) => { pos[id] = x + measure(s.slice(0, j + 1)).width - measure(s[j]).width + j * tr; });
-    x += measure(s).width + seg.length * tr;
-    seg = [];
-  };
-  for (const id of seq) { if (id === ' ') { flush(); x += CFG.gap * em; } else seg.push(id); }
-  flush();
-  const first = seq[0], last = seq[seq.length - 1];
-  if (inkL === null) inkL = pos[first] - measure(CH[first]).actualBoundingBoxLeft;
-  const inkR = pos[last] + measure(CH[last]).actualBoundingBoxRight;
-  const shift = CFG.W / 2 - (inkL + inkR) / 2;   // centre the visible ink, not the advance box
-  for (const id in pos) pos[id] += shift;
-  return pos;
-}
-
-let L1, L2, L3, baseline;
-function computeLayouts() {
-  L1 = layout(['n', 'o', ' ', 'w', 'a', 'y']);                 // NO WAY
-  L2 = layout(['MARK', 'n', 'o', ' ', 'w', 'a', 'y']);  // (k)NO WAY
-  L3 = layout(['MARK', 'n', 'o', 'w', 'a', 'y']);       // (k)NOWAY
-  baseline = CFG.H / 2 + measure('N').actualBoundingBoxAscent / 2; // optical centre on cap height
-}
-
-/* ---------- the timeline: t (s) → glyph states ---------- */
 const P3 = { p1: 'noShift', k: 'noShift', p2: 'noShift', n: 'noShift', o: 'noShift', w: 'wMove', a: 'aMove', y: 'yMove' };
-const K_ORDER = ['p2', 'k', 'p1']; // leading edge first, so the (k) never collides with itself
+const K_ORDER = ['p2', 'k', 'p1'];
 
-function frame(t) {
-  const em = CFG.size;
-  const fade = Math.min(ease.fade(prog(t, TL.fadeIn)), 1 - ease.fade(prog(t, TL.fadeOut)));
-  const glyphs = GLYPHS.map(g => {
-    const e3 = (g.id === 'w' ? ease.move : ease.io)(prog(t, TL[P3[g.id]]));
+function frame(t, { s1, s2, f }) {
+  const glyphs = {};
+  for (const id of [...MARK, ...TEXT]) {
+    const e3 = (id === 'w' ? ease.w : ease.io)(prog(t, TL[P3[id]]));
     let x, alpha = 1;
-    if (g.k) {
-      const [a, b] = TL.kIn, i = K_ORDER.indexOf(g.id);
-      const p = prog(t, [a + i * CFG.kStagger, b]);
-      const e = ease.io(p);
-      x = L2[g.id] - CFG.kTravel * em * (1 - e) + (L3[g.id] - L2[g.id]) * e3;
-      alpha = ease.fade(Math.min(1, p / 0.6));
+    if (MARK.includes(id)) {
+      const p = prog(t, [TL.kIn[0] + K_ORDER.indexOf(id) * K_STAGGER, TL.kIn[1]]);
+      x = s2.x[id] - K_TRAVEL * (1 - ease.io(p)) + (f.x[id] - s2.x[id]) * e3;
+      alpha = Math.min(1, p / 0.4);
     } else {
       const e2 = ease.io(prog(t, TL.kIn));
-      x = L1[g.id] + (L2[g.id] - L1[g.id]) * e2 + (L3[g.id] - L2[g.id]) * e3;
-      if (g.id === 'a' || g.id === 'y') x += CFG.sep * em * ease.io(prog(t, TL.sep)) * (1 - e3);
+      x = s1.x[id] + (s2.x[id] - s1.x[id]) * e2 + (f.x[id] - s2.x[id]) * e3;
+      if (id === 'a' || id === 'y') x += SEP * ease.io(prog(t, TL.sep)) * (1 - e3);
     }
-    return { id: g.id, ch: g.ch, mark: !!g.k, x, alpha, color: g.k ? CFG.accent : CFG.ink };
-  });
-  return { fade, glyphs };
+    glyphs[id] = { x, alpha };
+  }
+  return { scale: 0.94 + 0.06 * ease.out(prog(t, TL.appear)), alpha: prog(t, [0, 0.08]), glyphs };
 }
 
-/* ---------- renderer 1: live SVG preview ---------- */
-const svgNS = 'http://www.w3.org/2000/svg';
-const group = document.getElementById('type');
-const nodes = {};
-for (const g of GLYPHS) {
-  let el;
-  if (g.k) {
-    const m = MARK[g.id], path = document.createElementNS(svgNS, 'path');
-    el = document.createElementNS(svgNS, 'g');
-    path.setAttribute('d', m.d);
-    if (m.stroke) {
-      path.setAttribute('fill', 'none'); path.setAttribute('stroke', CFG.accent);
-      path.setAttribute('stroke-width', m.stroke); path.setAttribute('stroke-linecap', 'round');
-    } else path.setAttribute('fill', CFG.accent);
-    el.appendChild(path);
-  } else {
-    el = document.createElementNS(svgNS, 'text');
-    el.textContent = g.ch;
-    el.setAttribute('fill', CFG.ink);
-  }
-  group.appendChild(el);
-  nodes[g.id] = el;
-}
-const markTransform = (id, x) =>
-  `translate(${x.toFixed(2)} ${baseline.toFixed(2)}) skewX(${-CFG.markSkew}) scale(${markScale().toFixed(5)}) translate(${-MARK[id].x0} ${-MARK_BASE})`;
-function renderSVG(t) {
-  const f = frame(t);
-  group.setAttribute('opacity', f.fade.toFixed(4));
-  for (const g of f.glyphs) {
-    const el = nodes[g.id];
-    if (g.mark) {
-      el.setAttribute('transform', markTransform(g.id, g.x));
-      el.setAttribute('opacity', g.alpha.toFixed(4));
-    } else {
-      el.setAttribute('x', g.x.toFixed(2));
-      el.setAttribute('y', baseline.toFixed(2));
-      el.setAttribute('fill-opacity', g.alpha.toFixed(4));
-    }
-  }
-}
-
-/* ---------- renderer 2: canvas, for export ---------- */
-function drawCanvas(ctx, t, scale = 1) {
-  const f = frame(t);
-  ctx.setTransform(scale, 0, 0, scale, 0, 0);
-  ctx.globalAlpha = 1;
-  ctx.fillStyle = CFG.bg;
-  ctx.fillRect(0, 0, CFG.W, CFG.H);
-  ctx.font = fontStr();
-  ctx.textBaseline = 'alphabetic';
-  for (const g of f.glyphs) {
-    ctx.globalAlpha = g.alpha * f.fade;
-    if (g.mark) {
-      const m = MARK[g.id], ms = markScale();
-      ctx.save();
-      ctx.translate(g.x, baseline);
-      ctx.transform(1, 0, -Math.tan(CFG.markSkew * Math.PI / 180), 1, 0, 0);
-      ctx.scale(ms, ms);
-      ctx.translate(-m.x0, -MARK_BASE);
-      if (m.stroke) { ctx.strokeStyle = g.color; ctx.lineWidth = m.stroke; ctx.lineCap = 'round'; ctx.stroke(m.path); }
-      else { ctx.fillStyle = g.color; ctx.fill(m.path); }
-      ctx.restore();
-    } else {
-      ctx.fillStyle = g.color;
-      ctx.fillText(g.ch, g.x, baseline);
-    }
-  }
-  ctx.globalAlpha = 1;
-}
-
-/* ---------- playback ---------- */
-const $ = id => document.getElementById(id);
-const scrub = $('scrub'), timeEl = $('time'), loopEl = $('loop'), statusEl = $('status');
-scrub.max = TL.end;
-let t = 0, playing = false, last = null, ready = false;
-const endTime = () => loopEl.checked ? TL.end : TL.fadeOut[0];
-
-function setPlaying(p) {
-  playing = p; last = null;
-  $('play').setAttribute('aria-label', p ? 'Pause' : 'Play');
-  $('playIcon').setAttribute('d', p ? 'M3 2h3.5v12H3zM9.5 2H13v12H9.5z' : 'M4 2l10 6-10 6z');
-}
-function show(tt) {
-  renderSVG(tt);
-  scrub.value = tt;
-  timeEl.textContent = `${tt.toFixed(2)} / ${TL.end.toFixed(2)}s`;
-}
-function tick(now) {
-  if (ready) {
-    if (playing) {
-      if (last != null) t += (now - last) / 1000;
-      last = now;
-      const end = endTime();
-      if (t >= end) { if (loopEl.checked) t %= TL.end; else { t = end; setPlaying(false); } }
-    }
-    show(t);
-  }
-  requestAnimationFrame(tick);
-}
-
-$('play').onclick = () => { if (!playing && t >= endTime() - 1e-3) t = 0; setPlaying(!playing); };
-$('replay').onclick = () => { t = 0; setPlaying(true); };
-scrub.oninput = () => { setPlaying(false); t = +scrub.value; };
-document.addEventListener('keydown', e => {
-  if (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') return;
-  if (e.code === 'Space') { e.preventDefault(); $('play').click(); }
-  else if (e.key === 'r' || e.key === 'R') $('replay').click();
-  else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-    setPlaying(false);
-    t = Math.min(TL.end, Math.max(0, t + (e.key === 'ArrowRight' ? 1 : -1) / CFG.fps));
-  }
+Knoway.mount({
+  label: 'no way becomes (k)noway',
+  fileBase: 'knoway',
+  duration: 2.5,
+  palette: 'brand',
+  layouts: {
+    s1: { ids: TEXT, gap: GAP },               // no way
+    s2: { ids: [...MARK, ...TEXT], gap: GAP }, // (k)no way
+    f:  { ids: [...MARK, ...TEXT] },           // (k)noway, exactly as in logo.svg
+  },
+  frame,
 });
-
-/* ---------- saving files (claude.ai download capability, else a plain link) ---------- */
-let dl = null;
-if (window.claude && claude.use) claude.use('downloads').then(d => { dl = d; }).catch(() => {});
-async function saveFile(name, blob) {
-  if (dl) {
-    try { await dl.save({ filename: name, data: blob }); return 'saved'; }
-    catch (err) { if (err && err.code === 'declined') return 'declined'; }
-  }
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = name;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 4000);
-  return 'saved';
-}
-
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-const say = html => { statusEl.innerHTML = html; };
-function loadScript(src) {
-  return new Promise((res, rej) => {
-    const s = document.createElement('script');
-    s.src = src; s.onload = res; s.onerror = () => rej(new Error('Could not load ' + src));
-    document.head.appendChild(s);
-  });
-}
-
-/* ---------- MP4: frame-exact via WebCodecs, fallback to real-time MediaRecorder ---------- */
-async function makeMP4(onProgress = () => {}) {
-  const { W, H, fps } = CFG;
-  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
-  const ctx = cv.getContext('2d');
-  const n = Math.round(TL.end * fps);
-
-  let codec = null;
-  if ('VideoEncoder' in window) {
-    for (const c of ['avc1.640033', 'avc1.4d0033', 'avc1.42003e']) {
-      try {
-        const r = await VideoEncoder.isConfigSupported({ codec: c, width: W, height: H, bitrate: 16e6, framerate: fps });
-        if (r.supported) { codec = c; break; }
-      } catch {}
-    }
-  }
-  if (codec) {
-    if (!window.Mp4Muxer) await loadScript('https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.js');
-    const { Muxer, ArrayBufferTarget } = Mp4Muxer;
-    const target = new ArrayBufferTarget();
-    const muxer = new Muxer({ target, video: { codec: 'avc', width: W, height: H }, fastStart: 'in-memory' });
-    let failure = null;
-    const enc = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: e => { failure = e; } });
-    enc.configure({ codec, width: W, height: H, bitrate: 16e6, framerate: fps });
-    for (let i = 0; i < n; i++) {
-      if (failure) throw failure;
-      drawCanvas(ctx, i / fps);
-      const vf = new VideoFrame(cv, { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps) });
-      enc.encode(vf, { keyFrame: i % (fps * 2) === 0 });
-      vf.close();
-      while (enc.encodeQueueSize > 6) await sleep(4);
-      if (i % 10 === 0) { onProgress(i / n); await sleep(0); }
-    }
-    await enc.flush();
-    muxer.finalize();
-    return { blob: new Blob([target.buffer], { type: 'video/mp4' }), ext: 'mp4' };
-  }
-
-  // Fallback: record the canvas in real time.
-  const types = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'];
-  const mime = types.find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m));
-  if (!mime) throw new Error('This browser cannot encode video. Try a recent Chrome, Edge or Safari.');
-  const stream = cv.captureStream(fps);
-  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 16e6 });
-  const parts = [];
-  rec.ondataavailable = e => e.data.size && parts.push(e.data);
-  const done = new Promise(r => { rec.onstop = r; });
-  drawCanvas(ctx, 0);
-  rec.start();
-  const t0 = performance.now();
-  await new Promise(res => {
-    const step = () => {
-      const tt = (performance.now() - t0) / 1000;
-      drawCanvas(ctx, Math.min(tt, TL.end));
-      onProgress(Math.min(1, tt / TL.end));
-      if (tt < TL.end + 0.1) requestAnimationFrame(step); else res();
-    };
-    requestAnimationFrame(step);
-  });
-  rec.stop();
-  await done;
-  const ext = mime.startsWith('video/mp4') ? 'mp4' : 'webm';
-  return { blob: new Blob(parts, { type: mime.split(';')[0] }), ext };
-}
-
-/* ---------- GIF: fixed 64-colour palette + LZW, no library ---------- */
-// The art only ever blends #111 toward white or toward lime, so two 32-step ramps are lossless enough.
-function hexRGB(h) { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; }
-const PAL = (() => {
-  const bg = hexRGB(CFG.bg), ramps = [hexRGB(CFG.ink), hexRGB(CFG.accent)], pal = [];
-  for (const c of ramps) for (let i = 0; i < 32; i++) pal.push(bg.map((v, k) => Math.round(v + (c[k] - v) * i / 31)));
-  return pal;
-})();
-const LUT = (() => {
-  const lut = new Uint8Array(32768);
-  for (let r = 0; r < 32; r++) for (let g = 0; g < 32; g++) for (let b = 0; b < 32; b++) {
-    const R = r * 8 + 4, G = g * 8 + 4, B = b * 8 + 4;
-    let best = 0, bestD = Infinity;
-    for (let i = 0; i < PAL.length; i++) {
-      const p = PAL[i], d = (p[0] - R) ** 2 + (p[1] - G) ** 2 + (p[2] - B) ** 2;
-      if (d < bestD) { bestD = d; best = i; }
-    }
-    lut[(r << 10) | (g << 5) | b] = best;
-  }
-  return lut;
-})();
-
-function lzw(idx, minSize, out) {
-  const clear = 1 << minSize, eoi = clear + 1;
-  let size = minSize + 1, next = eoi + 1, buf = 0, bits = 0;
-  const bytes = [];
-  const emit = c => { buf |= c << bits; bits += size; while (bits >= 8) { bytes.push(buf & 255); buf >>>= 8; bits -= 8; } };
-  const dict = new Map();
-  emit(clear);
-  let cur = idx[0];
-  for (let i = 1; i < idx.length; i++) {
-    const k = idx[i], key = (cur << 8) | k, hit = dict.get(key);
-    if (hit !== undefined) { cur = hit; continue; }
-    emit(cur);
-    if (next === 4096) { emit(clear); dict.clear(); next = eoi + 1; size = minSize + 1; }
-    else { if (next >= (1 << size)) size++; dict.set(key, next++); }
-    cur = k;
-  }
-  emit(cur); emit(eoi);
-  if (bits > 0) bytes.push(buf & 255);
-  out.push(minSize);
-  for (let i = 0; i < bytes.length; i += 255) { const blk = bytes.slice(i, i + 255); out.push(blk.length, ...blk); }
-  out.push(0);
-}
-
-async function makeGIF(onProgress = () => {}) {
-  const s = CFG.gifScale, w = Math.round(CFG.W * s), h = Math.round(CFG.H * s);
-  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
-  const ctx = cv.getContext('2d', { willReadFrequently: true });
-  const n = Math.round(TL.end * CFG.gifFps), delay = Math.round(100 / CFG.gifFps);
-
-  const head = [];
-  const u16 = v => [v & 255, v >> 8];
-  head.push(...[...'GIF89a'].map(c => c.charCodeAt(0)), ...u16(w), ...u16(h), 0xF5, 0, 0);
-  for (const p of PAL) head.push(...p);
-  head.push(0x21, 0xFF, 0x0B, ...[...'NETSCAPE2.0'].map(c => c.charCodeAt(0)), 3, 1, 0, 0, 0);
-
-  // Collect frames; identical frames merge into one longer delay, changed frames store only their dirty rectangle.
-  const frames = [];
-  let prev = null;
-  for (let i = 0; i < n; i++) {
-    drawCanvas(ctx, i / CFG.gifFps, s);
-    const px = ctx.getImageData(0, 0, w, h).data, idx = new Uint8Array(w * h);
-    for (let j = 0, q = 0; j < idx.length; j++, q += 4) idx[j] = LUT[((px[q] >> 3) << 10) | ((px[q + 1] >> 3) << 5) | (px[q + 2] >> 3)];
-    let x0 = w, y0 = h, x1 = -1, y1 = -1;
-    if (prev) {
-      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-        const j = y * w + x;
-        if (idx[j] !== prev[j]) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-      }
-    } else { x0 = 0; y0 = 0; x1 = w - 1; y1 = h - 1; }
-    if (x1 < 0) frames[frames.length - 1].delay += delay;
-    else frames.push({ x0, y0, x1, y1, idx, delay });
-    prev = idx;
-    if (i % 5 === 0) { onProgress(0.5 * i / n); await sleep(0); }
-  }
-
-  const parts = [new Uint8Array(head)];
-  for (let f = 0; f < frames.length; f++) {
-    const { x0, y0, x1, y1, idx, delay: d } = frames[f], fw = x1 - x0 + 1, fh = y1 - y0 + 1;
-    const sub = new Uint8Array(fw * fh);
-    for (let y = 0; y < fh; y++) sub.set(idx.subarray((y0 + y) * w + x0, (y0 + y) * w + x0 + fw), y * fw);
-    const out = [0x21, 0xF9, 4, 0x04, ...u16(d), 0, 0, 0x2C, ...u16(x0), ...u16(y0), ...u16(fw), ...u16(fh), 0];
-    lzw(sub, 6, out);
-    parts.push(new Uint8Array(out));
-    if (f % 4 === 0) { onProgress(0.5 + 0.5 * f / frames.length); await sleep(0); }
-  }
-  parts.push(new Uint8Array([0x3B]));
-  return { blob: new Blob(parts, { type: 'image/gif' }), ext: 'gif' };
-}
-
-/* ---------- export buttons ---------- */
-async function runExport(kind) {
-  const btns = [$('mp4'), $('gif')];
-  btns.forEach(b => b.disabled = true);
-  const label = kind === 'gif' ? 'GIF' : 'video';
-  try {
-    const { blob, ext } = await (kind === 'gif' ? makeGIF : makeMP4)(p => say(`Rendering ${label}… <b>${Math.round(p * 100)}%</b>`));
-    const mb = (blob.size / 1048576).toFixed(1);
-    const r = await saveFile(`knoway.${ext}`, blob);
-    say(r === 'declined' ? 'Export cancelled.' : `Exported <b>knoway.${ext}</b> (${mb} MB).`);
-  } catch (err) {
-    say(`Export failed: ${String(err && err.message || err).replace(/[<>&]/g, '')}`);
-  } finally { btns.forEach(b => b.disabled = false); }
-}
-$('mp4').onclick = () => runExport('mp4');
-$('gif').onclick = () => runExport('gif');
-
-/* ---------- start once Inter ExtraBold Italic is ready ---------- */
-(async () => {
-  try { await Promise.race([document.fonts.load(fontStr(200), 'NOWAY'), sleep(4000)]); } catch {}
-  computeLayouts();
-  ready = true;
-  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  t = reduce ? TL.yMove[1] : 0;
-  setPlaying(!reduce);
-  say('Space plays or pauses, R replays, arrow keys step one frame. MP4 is 1920×1080 at 60 fps; GIF is 960×540 at 25 fps.');
-  window.__knoway = { frame, makeGIF, makeMP4, TL, CFG, layouts: () => ({ L1, L2, L3 }) };
-})();
-requestAnimationFrame(tick);
 }
 </script>
 </body>
