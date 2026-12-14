@@ -48,6 +48,9 @@ const PALETTES = {
     glass: { body: [0.14, 0.05, 0.08], sheen: 0.20, rim: [0.50, 0.06, 0.22], blend: 'lighter', light: 0.34,
              shade: 'rgba(0,0,0,0.55)', deep: '#000000', deepMix: 0.3, glowWhite: 0, ring: '#e2f482' } },
 };
+// Transparent: the dark look with no background, for overlaying on video (PNG sequence export).
+PALETTES.clear = { ...PALETTES.dark, label: 'Transparent', bg: null };
+
 const FORMATS = {
   '16x9': { label: '16:9', W: 1920, H: 1080, fit: 0.62 },
   '4x5':  { label: '4:5',  W: 1080, H: 1350, fit: 0.80 },
@@ -285,6 +288,7 @@ main{min-height:100%;display:flex;flex-direction:column;justify-content:center;g
 .stage svg,.stage canvas{display:block;width:100%;height:100%}
 .stage canvas{position:absolute;inset:0;pointer-events:none}
 .stage svg.measure{visibility:hidden}
+.stage.checker{background:repeating-conic-gradient(#2a2a2a 0 25%,#1c1c1c 0 50%) 0 0/24px 24px}
 .bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px}
 button{font:600 14px/1 Inter,system-ui,sans-serif;color:var(--ink);background:#1b1b1b;border:0;border-radius:999px;height:44px;padding:0 16px;cursor:pointer}
 button:hover{background:#262626}
@@ -327,7 +331,7 @@ function mount(cfg) {
     ${hasSound ? '<button id="sound" aria-pressed="true" title="Sound (M)">Sound on</button>' : ''}
     ${fmts.length > 1 ? `<div class="seg" role="group" aria-label="Format">${fmts.map(k => `<button data-fmt="${k}" aria-pressed="${k === st.fmt}">${FORMATS[k].label}</button>`).join('')}</div>` : ''}
     ${pals.length > 1 ? `<div class="seg" role="group" aria-label="Colours">${pals.map(k => `<button data-pal="${k}" aria-pressed="${k === st.pal}">${PALETTES[k].label}</button>`).join('')}</div>` : ''}
-    <div class="exp"><button id="mp4" class="go">Export MP4</button><button id="gif">Export GIF</button></div>
+    <div class="exp"><button id="mp4" class="go">Export MP4</button><button id="gif">Export GIF</button><button id="png" class="go" hidden>Export PNG sequence</button></div>
     <div id="status" class="status" aria-live="polite"></div>
   </div>`;
   const $ = id => document.getElementById(id);
@@ -425,7 +429,9 @@ function mount(cfg) {
   function drawCanvas(ctx, s, f = FORMATS[st.fmt], k = 1) {
     if (cfg.draw) { cfg.draw(ctx, s, f, kit, k); return; }
     ctx.setTransform(k, 0, 0, k, 0, 0);
-    ctx.globalAlpha = 1; ctx.fillStyle = PALETTES[st.pal].bg; ctx.fillRect(0, 0, f.W, f.H);
+    ctx.globalAlpha = 1;
+    if (PALETTES[st.pal].bg) { ctx.fillStyle = PALETTES[st.pal].bg; ctx.fillRect(0, 0, f.W, f.H); }
+    else ctx.clearRect(0, 0, f.W, f.H);
     toWorld(ctx, f, s);
     for (const id of ALL) {
       const g = s.glyphs[id]; if (!g || g.alpha <= 0) continue;
@@ -444,8 +450,12 @@ function mount(cfg) {
     const f = FORMATS[st.fmt];
     svg.setAttribute('viewBox', `0 0 ${f.W} ${f.H}`);
     bg.setAttribute('width', f.W); bg.setAttribute('height', f.H);
-    bg.setAttribute('fill', PALETTES[st.pal].bg);
+    bg.setAttribute('fill', PALETTES[st.pal].bg || 'none');
+    app.querySelector('.stage').classList.toggle('checker', !PALETTES[st.pal].bg);
     document.documentElement.style.setProperty('--ar', f.W / f.H);
+    // transparent frames can't go into MP4 or GIF: offer the PNG sequence instead
+    const clear = !PALETTES[st.pal].bg;
+    $('mp4').hidden = clear; $('gif').hidden = clear; $('png').hidden = !clear;
   }
   applyLook();
 
@@ -686,11 +696,65 @@ function mount(cfg) {
     return { blob: new Blob(parts, { type: 'image/gif' }), ext: 'gif', note: '' };
   }
 
+  /* --- PNG sequence (transparent) in a ZIP, with the sound as WAV --- */
+  const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+  const crc32 = d => { let c = 0xFFFFFFFF; for (let i = 0; i < d.length; i++) c = CRC[(c ^ d[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+  function zipStore(files) {          // uncompressed ZIP: PNG and WAV gain little from deflate
+    const parts = [], central = [];
+    let offset = 0;
+    const enc = new TextEncoder();
+    for (const f of files) {
+      const name = enc.encode(f.name), crc = crc32(f.data), size = f.data.length;
+      const h = new DataView(new ArrayBuffer(30));
+      h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(10, 0, true); h.setUint16(12, 33, true);
+      h.setUint32(14, crc, true); h.setUint32(18, size, true); h.setUint32(22, size, true); h.setUint16(26, name.length, true);
+      parts.push(new Uint8Array(h.buffer), name, f.data);
+      const c = new DataView(new ArrayBuffer(46));
+      c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(14, 33, true);
+      c.setUint32(16, crc, true); c.setUint32(20, size, true); c.setUint32(24, size, true); c.setUint16(28, name.length, true);
+      c.setUint32(42, offset, true);
+      central.push(new Uint8Array(c.buffer), name);
+      offset += 30 + name.length + size;
+    }
+    const cdSize = central.reduce((n, p) => n + p.length, 0);
+    const e = new DataView(new ArrayBuffer(22));
+    e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true);
+    e.setUint32(12, cdSize, true); e.setUint32(16, offset, true);
+    return new Blob([...parts, ...central, new Uint8Array(e.buffer)], { type: 'application/zip' });
+  }
+  function wav(pcm, sr) {
+    const b = new DataView(new ArrayBuffer(44 + pcm.length * 2));
+    const str = (o, s) => [...s].forEach((ch, i) => b.setUint8(o + i, ch.charCodeAt(0)));
+    str(0, 'RIFF'); b.setUint32(4, 36 + pcm.length * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+    b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, sr, true);
+    b.setUint32(28, sr * 2, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true); str(36, 'data'); b.setUint32(40, pcm.length * 2, true);
+    for (let i = 0; i < pcm.length; i++) b.setInt16(44 + i * 2, Math.max(-1, Math.min(1, pcm[i])) * 32767, true);
+    return new Uint8Array(b.buffer);
+  }
+  async function makePNGs(onProgress = () => {}) {
+    const f = FORMATS[st.fmt], fps = 60, n = Math.round(D * fps);
+    const cv = document.createElement('canvas'); cv.width = f.W; cv.height = f.H;
+    const ctx = cv.getContext('2d'), files = [];
+    for (let i = 0; i < n; i++) {
+      drawCanvas(ctx, stateAt(i / fps), f);
+      const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
+      files.push({ name: `${cfg.fileBase}_${String(i).padStart(4, '0')}.png`, data: new Uint8Array(await blob.arrayBuffer()) });
+      if (i % 4 === 0) onProgress(i / n);
+    }
+    if (hasSound) files.push({ name: `${cfg.fileBase}_sound.wav`, data: wav(renderScore(cfg.score, 48000, D), 48000) });
+    files.push({ name: 'README.txt', data: new TextEncoder().encode(
+      `${n} transparent PNG frames, ${f.W}x${f.H}, 60 fps (${D} s).\r\n` +
+      `Import as an image sequence at 60 fps and place it above your footage.\r\n` +
+      (hasSound ? `The sound is in ${cfg.fileBase}_sound.wav: line it up with frame 0000.\r\n` : '')) });
+    return { blob: zipStore(files), ext: 'zip', note: '' };
+  }
+
   async function runExport(kind) {
-    const btns = [$('mp4'), $('gif')];
+    const btns = [$('mp4'), $('gif'), $('png')];
     btns.forEach(b => b.disabled = true);
     try {
-      const r = await (kind === 'gif' ? makeGIF : makeMP4)(p => say(`Rendering ${kind === 'gif' ? 'GIF' : 'video'}… <b>${Math.round(p * 100)}%</b>`));
+      const label = { gif: 'GIF', mp4: 'video', png: 'PNG frames' }[kind];
+      const r = await ({ gif: makeGIF, mp4: makeMP4, png: makePNGs })[kind](p => say(`Rendering ${label}… <b>${Math.round(p * 100)}%</b>`));
       const name = `${cfg.fileBase}-${st.fmt}-${st.pal}.${r.ext}`;
       const res = await saveFile(name, r.blob);
       say(res === 'declined' ? 'Export cancelled.' : `Exported <b>${name}</b> (${(r.blob.size / 1048576).toFixed(1)} MB)${r.note}.`);
@@ -700,13 +764,14 @@ function mount(cfg) {
   }
   $('mp4').onclick = () => runExport('mp4');
   $('gif').onclick = () => runExport('gif');
+  $('png').onclick = () => runExport('png');
 
   say(`Space plays or pauses, R replays, ${hasSound ? 'M mutes, ' : ''}arrow keys step one frame. MP4 is full size at 60 fps${hasSound ? ' with sound' : ''}; GIF is half size at 50 fps and silent.`);
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   t = reduce ? D : 0;
   setPlaying(!reduce);
   requestAnimationFrame(tick);
-  window.__knoway = { stateAt, makeMP4, makeGIF, L, BB, LOGO, renderScore: sr => renderScore(cfg.score || [], sr, D), set: o => { Object.assign(st, o); applyLook(); } };
+  window.__knoway = { stateAt, makeMP4, makeGIF, makePNGs, L, BB, LOGO, renderScore: sr => renderScore(cfg.score || [], sr, D), set: o => { Object.assign(st, o); applyLook(); } };
 }
 
 /* ---------- the shared type motion: no way → (k)no way → (k)noway ----------
