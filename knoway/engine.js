@@ -40,8 +40,13 @@ const rgba = (h, a) => { const [r, g, b] = hexRGB(h); return `rgba(${r},${g},${b
 
 /* ---------- looks ---------- */
 const PALETTES = {
-  brand: { label: 'Logo colours', bg: '#e2f482', ink: '#fe4e97', mark: '#fe4e97', plate: '#d0e266', hole: '#b4c64c', leverOff: '#a3b544', leverOn: '#fe4e97', off: '#fe4e97', on: '#fe4e97' },
-  dark:  { label: 'Dark', bg: '#111111', ink: '#ffffff', mark: '#e2f482', plate: '#242424', hole: '#0a0a0a', leverOff: '#565656', leverOn: '#e2f482', off: '#fe4e97', on: '#e2f482' },
+  brand: { label: 'Logo colours', bg: '#e2f482', ink: '#fe4e97', mark: '#fe4e97', plate: '#d0e266', hole: '#b4c64c', leverOff: '#a3b544', leverOn: '#fe4e97', off: '#fe4e97', on: '#e2f482',
+    // glass switch on a light ground: frosted white glass, lime-tinted shadows, no black anywhere
+    glass: { body: [0.62, 0.38, 0.52], sheen: 0.55, rim: [0.95, 0.35, 0.85], blend: 'source-over', light: 0.42,
+             shade: 'rgba(122,138,38,0.45)', deep: '#7f8f2c', deepMix: 0.18, glowWhite: 0.75, ring: '#ffffff' } },
+  dark:  { label: 'Dark', bg: '#111111', ink: '#ffffff', mark: '#e2f482', plate: '#242424', hole: '#0a0a0a', leverOff: '#565656', leverOn: '#e2f482', off: '#fe4e97', on: '#e2f482',
+    glass: { body: [0.14, 0.05, 0.08], sheen: 0.20, rim: [0.50, 0.06, 0.22], blend: 'lighter', light: 0.34,
+             shade: 'rgba(0,0,0,0.55)', deep: '#000000', deepMix: 0.3, glowWhite: 0, ring: '#e2f482' } },
 };
 const FORMATS = {
   '16x9': { label: '16:9', W: 1920, H: 1080, fit: 0.62 },
@@ -76,25 +81,26 @@ function glassColour(P, e) {
 function drawGlass(ctx, w, P, px) {
   const { w: W, h: H, knob: R } = GLASS, travel = W / 2 - H / 2;
   const col = glassColour(P, w.on), other = w.on < 0.5 ? P.on : P.off;
-  const kx = -travel + 2 * travel * w.pos, pulse = w.pulse || 0, pp = w.pulseP || 0;
+  const kx = -travel + 2 * travel * w.pos, pulse = w.pulse || 0, pp = w.pulseP || 0, G = P.glass;
+  const glow = mix(col, '#ffffff', G.glowWhite * w.on);   // on a lime ground a lime glow would vanish: it turns white
   ctx.translate(0, -34);   // centred on the x-height band of noway
 
   // 1. soft coloured glow around the glass
   ctx.save();
-  ctx.shadowColor = rgba(col, 0.38 + 0.3 * pulse); ctx.shadowBlur = (30 + 26 * pulse) * px;
-  ctx.fillStyle = rgba(col, 0.07); pill(ctx, W, H); ctx.fill();
+  ctx.shadowColor = rgba(glow, 0.38 + 0.3 * pulse); ctx.shadowBlur = (30 + 26 * pulse) * px;
+  ctx.fillStyle = rgba(glow, 0.07); pill(ctx, W, H); ctx.fill();
   ctx.restore();
 
   // 2. glass body: translucent, lighter at the top
   let g = ctx.createLinearGradient(0, -H / 2, 0, H / 2);
-  g.addColorStop(0, 'rgba(255,255,255,0.14)'); g.addColorStop(0.55, 'rgba(255,255,255,0.05)'); g.addColorStop(1, 'rgba(255,255,255,0.08)');
+  g.addColorStop(0, rgba('#ffffff', G.body[0])); g.addColorStop(0.55, rgba('#ffffff', G.body[1])); g.addColorStop(1, rgba('#ffffff', G.body[2]));
   ctx.fillStyle = g; pill(ctx, W, H); ctx.fill();
 
   // 3. light inside the glass: the active colour pools around the knob, the other colour waits at the far end
   ctx.save(); pill(ctx, W, H); ctx.clip();
-  ctx.globalCompositeOperation = 'lighter';   // overlapping light brightens instead of muddying
+  ctx.globalCompositeOperation = G.blend;   // on dark: additive, so overlapping light brightens instead of muddying
   g = ctx.createRadialGradient(kx, 0, 0, kx, 0, W * 0.42);
-  g.addColorStop(0, rgba(col, 0.34 + 0.2 * pulse)); g.addColorStop(0.6, rgba(col, 0.08)); g.addColorStop(1, rgba(col, 0));
+  g.addColorStop(0, rgba(col, G.light + 0.2 * pulse)); g.addColorStop(0.6, rgba(col, 0.08)); g.addColorStop(1, rgba(col, 0));
   ctx.fillStyle = g; ctx.fillRect(-W, -H, 2 * W, 2 * H);
   const fx = w.pos < 0.5 ? travel : -travel;
   g = ctx.createRadialGradient(fx, 0, 0, fx, 0, H * 0.5);
@@ -103,18 +109,18 @@ function drawGlass(ctx, w, P, px) {
   ctx.globalCompositeOperation = 'source-over';
   // top sheen
   g = ctx.createLinearGradient(0, -H / 2, 0, 0);
-  g.addColorStop(0, 'rgba(255,255,255,0.20)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  g.addColorStop(0, rgba('#ffffff', G.sheen)); g.addColorStop(1, 'rgba(255,255,255,0)');
   ctx.fillStyle = g; pill(ctx, W - 10, H - 10); ctx.fill();
   ctx.restore();
 
   // 4. rim light
   g = ctx.createLinearGradient(0, -H / 2, 0, H / 2);
-  g.addColorStop(0, 'rgba(255,255,255,0.50)'); g.addColorStop(0.5, 'rgba(255,255,255,0.06)'); g.addColorStop(1, 'rgba(255,255,255,0.22)');
+  g.addColorStop(0, rgba('#ffffff', G.rim[0])); g.addColorStop(0.5, rgba('#ffffff', G.rim[1])); g.addColorStop(1, rgba('#ffffff', G.rim[2]));
   ctx.strokeStyle = g; ctx.lineWidth = 1.6; pill(ctx, W - 1.6, H - 1.6); ctx.stroke();
 
   // 5. pulse ring
   if (pp > 0 && pp < 1) {
-    ctx.strokeStyle = rgba(P.on, 0.55 * (1 - pp)); ctx.lineWidth = 2.2 * (1 - pp) + 0.6;
+    ctx.strokeStyle = rgba(G.ring, 0.7 * (1 - pp)); ctx.lineWidth = 2.2 * (1 - pp) + 0.6;
     ctx.beginPath(); ctx.arc(kx, 0, R + 4 + 30 * pp, 0, 7); ctx.stroke();
   }
 
@@ -122,15 +128,15 @@ function drawGlass(ctx, w, P, px) {
   const sx = 1 + (w.stretch || 0), sy = 1 - 0.5 * (w.stretch || 0);
   ctx.save(); ctx.translate(kx, 0); ctx.scale(sx, sy);
   ctx.save();
-  ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = 10 * px; ctx.shadowOffsetY = 5 * px;
-  ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(0, 0, R - 1, 0, 7); ctx.fill();
+  ctx.shadowColor = G.shade; ctx.shadowBlur = 10 * px; ctx.shadowOffsetY = 5 * px;
+  ctx.fillStyle = G.deep; ctx.beginPath(); ctx.arc(0, 0, R - 1, 0, 7); ctx.fill();
   ctx.restore();
   ctx.save();
-  ctx.shadowColor = rgba(col, 0.75 + 0.25 * pulse); ctx.shadowBlur = (18 + 18 * pulse) * px;
+  ctx.shadowColor = rgba(glow, 0.75 + 0.25 * pulse); ctx.shadowBlur = (18 + 18 * pulse) * px;
   ctx.fillStyle = col; ctx.beginPath(); ctx.arc(0, 0, R, 0, 7); ctx.fill();
   ctx.restore();
   g = ctx.createRadialGradient(-R * 0.35, -R * 0.45, R * 0.05, 0, 0, R * 1.05);
-  g.addColorStop(0, mix(col, '#ffffff', 0.6)); g.addColorStop(0.45, col); g.addColorStop(1, mix(col, '#000000', 0.3));
+  g.addColorStop(0, mix(col, '#ffffff', 0.6)); g.addColorStop(0.45, col); g.addColorStop(1, mix(col, G.deep, G.deepMix));
   ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, R, 0, 7); ctx.fill();
   g = ctx.createRadialGradient(-R * 0.3, -R * 0.5, 0, -R * 0.3, -R * 0.5, R * 0.5);
   g.addColorStop(0, 'rgba(255,255,255,0.75)'); g.addColorStop(1, 'rgba(255,255,255,0)');
