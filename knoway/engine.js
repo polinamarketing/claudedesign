@@ -461,6 +461,7 @@ function mount(cfg) {
 
   /* --- sound: the whole score is rendered once, then played from the playhead --- */
   const D = cfg.duration;
+  const FPS = cfg.fps || 60, GIF_FPS = FPS < 30 ? 25 : 50;   // GIF delays are whole hundredths of a second
   let actx = null, track = null, voice = null, soundOn = hasSound;
   function ensureAudio() {
     if (actx || !hasSound) return;
@@ -532,13 +533,13 @@ function mount(cfg) {
     else if (e.key === 'r' || e.key === 'R') $('replay').click();
     else if (e.key === 'm' || e.key === 'M') toggleSound();
     else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-      setPlaying(false); t = Math.min(D, Math.max(0, t + (e.key === 'ArrowRight' ? 1 : -1) / 60));
+      setPlaying(false); t = Math.min(D, Math.max(0, t + (e.key === "ArrowRight" ? 1 : -1) / FPS));
     }
   });
 
   /* --- MP4 export: every frame rendered exactly; the score becomes the audio track --- */
   async function makeMP4(onProgress = () => {}) {
-    const f = FORMATS[st.fmt], fps = 60, n = Math.round(D * fps);
+    const f = FORMATS[st.fmt], fps = FPS, n = Math.round(D * fps);
     const cv = document.createElement('canvas'); cv.width = f.W; cv.height = f.H;
     const ctx = cv.getContext('2d');
     let vcodec = null;
@@ -657,7 +658,7 @@ function mount(cfg) {
     out.push(0);
   }
   async function makeGIF(onProgress = () => {}) {
-    const f = FORMATS[st.fmt], k = 0.5, w = Math.round(f.W * k), h = Math.round(f.H * k), fps = 50, delay = 2;
+    const f = FORMATS[st.fmt], k = 0.5, w = Math.round(f.W * k), h = Math.round(f.H * k), fps = GIF_FPS, delay = 100 / GIF_FPS;
     const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
     const ctx = cv.getContext('2d', { willReadFrequently: true });
     const { pal, lut } = await gifPalette(ctx, w, h, k, f), n = Math.round(D * fps);
@@ -732,7 +733,7 @@ function mount(cfg) {
     return new Uint8Array(b.buffer);
   }
   async function makePNGs(onProgress = () => {}) {
-    const f = FORMATS[st.fmt], fps = 60, n = Math.round(D * fps);
+    const f = FORMATS[st.fmt], fps = FPS, n = Math.round(D * fps);
     const cv = document.createElement('canvas'); cv.width = f.W; cv.height = f.H;
     const ctx = cv.getContext('2d'), files = [];
     for (let i = 0; i < n; i++) {
@@ -743,8 +744,8 @@ function mount(cfg) {
     }
     if (hasSound) files.push({ name: `${cfg.fileBase}_sound.wav`, data: wav(renderScore(cfg.score, 48000, D), 48000) });
     files.push({ name: 'README.txt', data: new TextEncoder().encode(
-      `${n} transparent PNG frames, ${f.W}x${f.H}, 60 fps (${D} s).\r\n` +
-      `Import as an image sequence at 60 fps and place it above your footage.\r\n` +
+      `${n} transparent PNG frames, ${f.W}x${f.H}, ${fps} fps (${D} s).\r\n` +
+      `Import as an image sequence at ${fps} fps and place it above your footage.\r\n` +
       (hasSound ? `The sound is in ${cfg.fileBase}_sound.wav: line it up with frame 0000.\r\n` : '')) });
     return { blob: zipStore(files), ext: 'zip', note: '' };
   }
@@ -766,7 +767,7 @@ function mount(cfg) {
   $('gif').onclick = () => runExport('gif');
   $('png').onclick = () => runExport('png');
 
-  say(`Space plays or pauses, R replays, ${hasSound ? 'M mutes, ' : ''}arrow keys step one frame. MP4 is full size at 60 fps${hasSound ? ' with sound' : ''}; GIF is half size at 50 fps and silent.`);
+  say(`Space plays or pauses, R replays, ${hasSound ? 'M mutes, ' : ''}arrow keys step one frame. MP4 is full size at ${FPS} fps${hasSound ? ' with sound' : ''}; GIF is half size at ${GIF_FPS} fps and silent.`);
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   t = reduce ? D : 0;
   setPlaying(!reduce);
