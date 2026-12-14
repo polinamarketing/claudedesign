@@ -1,23 +1,25 @@
 /* (k)noway motion engine
    ------------------------------------------------------------------
    Shared by every animation page. It holds:
-   - the logo glyphs, taken verbatim from logo.svg (one path per letter)
+   - the logo glyphs (logo-data.js, generated from logo.svg)
    - layout: places the glyphs for a given state and centres the composition
-   - two renderers fed by the same state: a live SVG preview and a canvas for export
-   - the physical toggle switch (drawn by both renderers)
-   - a synthesized mechanical click
+   - renderers fed by one state object:
+       live preview = SVG glyphs + a canvas layer for the switch
+       export       = one canvas (same drawing code for the switch)
+   - two switch designs: 'lever' (mechanical) and 'glass' (glass pill)
+   - sound design: a score of timed, synthesized sound events rendered to one
+     track, used both for live playback and for the MP4's audio
    - MP4 (WebCodecs + vendor/mp4-muxer.js) and GIF (built-in encoder) export
-   A page calls Knoway.mount({ duration, layouts, frame, ... }) where frame(t, L)
-   is a pure function of time, so preview and export are frame-identical.
+   A page calls Knoway.mount({ duration, layouts, frame, score, ... }) where
+   frame(t, L) is a pure function of time, so preview and export match frame for frame.
    ------------------------------------------------------------------ */
 (() => {
 'use strict';
 
-/* ---------- logo glyphs: logo-data.js, generated from logo.svg by tools/extract-logo.py ---------- */
 const LOGO = window.KNOWAY_LOGO;
 const MARK = ['p1', 'k', 'p2'], TEXT = ['n', 'o', 'w', 'a', 'y'], ALL = [...MARK, ...TEXT];
 
-/* ---------- maths ---------- */
+/* ---------- maths & colour ---------- */
 function bezier(x1, y1, x2, y2) {
   const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
   const cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
@@ -32,42 +34,214 @@ function bezier(x1, y1, x2, y2) {
 }
 const prog = (t, [a, b]) => Math.min(1, Math.max(0, (t - a) / (b - a)));
 const hexRGB = h => { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
-const mix = (a, b, t) => { const A = hexRGB(a), B = hexRGB(b); return '#' + A.map((v, i) => Math.round(v + (B[i] - v) * t).toString(16).padStart(2, '0')).join(''); };
+const toHex = c => '#' + c.map(v => Math.round(Math.min(255, Math.max(0, v))).toString(16).padStart(2, '0')).join('');
+const mix = (a, b, t) => { const A = hexRGB(a), B = hexRGB(b); return toHex(A.map((v, i) => v + (B[i] - v) * t)); };
+const rgba = (h, a) => { const [r, g, b] = hexRGB(h); return `rgba(${r},${g},${b},${Math.max(0, Math.min(1, a)).toFixed(4)})`; };
 
 /* ---------- looks ---------- */
 const PALETTES = {
-  brand: { label: 'Logo colours', bg: '#e2f482', ink: '#fe4e97', mark: '#fe4e97', plate: '#d0e266', hole: '#b4c64c', leverOff: '#a3b544', leverOn: '#fe4e97' },
-  dark:  { label: 'Dark', bg: '#111111', ink: '#ffffff', mark: '#e2f482', plate: '#242424', hole: '#0a0a0a', leverOff: '#565656', leverOn: '#e2f482' },
+  brand: { label: 'Logo colours', bg: '#e2f482', ink: '#fe4e97', mark: '#fe4e97', plate: '#d0e266', hole: '#b4c64c', leverOff: '#a3b544', leverOn: '#fe4e97', off: '#fe4e97', on: '#fe4e97' },
+  dark:  { label: 'Dark', bg: '#111111', ink: '#ffffff', mark: '#e2f482', plate: '#242424', hole: '#0a0a0a', leverOff: '#565656', leverOn: '#e2f482', off: '#fe4e97', on: '#e2f482' },
 };
 const FORMATS = {
   '16x9': { label: '16:9', W: 1920, H: 1080, fit: 0.62 },
   '4x5':  { label: '4:5',  W: 1080, H: 1350, fit: 0.80 },
 };
 
-/* Toggle switch geometry, in logo units (the noway x-height is ~68). Pivot = plate centre. */
-const SW = { plateW: 118, plateH: 46, hole: 12, lever: 62, stem: 15, knob: 22, gap: 46 };
+/* Switch geometry, in logo units (the noway x-height is ~68). */
+const SW = { plateW: 118, plateH: 46, hole: 12, lever: 62, stem: 15, knob: 22, gap: 46 };            // lever
+const GLASS = { w: 158, h: 64, knob: 24, gap: 50 };                                                  // glass pill
+const geomOf = type => type === 'glass' ? { w: GLASS.w, gap: GLASS.gap } : { w: SW.plateW, gap: SW.gap };
 
-/* ---------- click sound: deterministic, synthesized ---------- */
-function clickSamples(sr) {
-  const n = Math.round(sr * 0.12), out = new Float32Array(n);
-  let seed = 7, prev = 0, hp = 0;
-  const rnd = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2147483648 - 1;
-  for (let i = 0; i < n; i++) {
-    const t = i / sr, z = rnd();
-    hp = 0.86 * (hp + z - prev); prev = z;                       // high-passed noise = the snap
-    const t2 = t - 0.017;                                         // second, softer latch tick
-    out[i] = hp * Math.exp(-t / 0.0035) * 0.9
-      + Math.sin(2 * Math.PI * 1900 * t) * Math.exp(-t / 0.010) * 0.30   // plastic ring
-      + Math.sin(2 * Math.PI * 190 * t) * Math.exp(-t / 0.028) * 0.55    // body thunk
-      + (t2 > 0 ? hp * Math.exp(-t2 / 0.0025) * 0.35 : 0);
-  }
-  let peak = 0; for (const v of out) peak = Math.max(peak, Math.abs(v));
-  for (let i = 0; i < n; i++) out[i] *= 0.9 / peak;
-  return out;
+/* ---------- switch drawing (canvas, world units; px = device px per world unit) ---------- */
+function pill(ctx, w, h) { ctx.beginPath(); ctx.roundRect(-w / 2, -h / 2, w, h, h / 2); }
+
+function drawLever(ctx, w, P) {
+  const lever = mix(P.leverOff, P.leverOn, w.on);
+  ctx.translate(0, -SW.plateH / 2 + w.recoil);
+  ctx.fillStyle = P.plate; pill(ctx, SW.plateW, SW.plateH); ctx.fill();
+  ctx.fillStyle = P.hole; ctx.beginPath(); ctx.arc(0, 0, SW.hole, 0, 7); ctx.fill();
+  ctx.rotate(w.angle * Math.PI / 180);
+  ctx.strokeStyle = lever; ctx.lineWidth = SW.stem; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -SW.lever); ctx.stroke();
+  ctx.fillStyle = lever; ctx.beginPath(); ctx.arc(0, -SW.lever, SW.knob, 0, 7); ctx.fill();
 }
-function trackSamples(sr, dur, at) {
-  const out = new Float32Array(Math.ceil(sr * dur)), c = clickSamples(sr), o = Math.round(at * sr);
-  out.set(c.subarray(0, Math.max(0, Math.min(c.length, out.length - o))), o);
+
+/* Glass pill. w.pos: knob 0 (OFF, left) → 1 (ON, right); w.on: colour 0 pink → 1 lime;
+   w.pulse: 0..1 light pulse after landing; w.stretch: knob elongation while moving. */
+function glassColour(P, e) {
+  // pink → lime through a brief white-hot flash, never through a muddy orange midpoint
+  return mix(mix(P.off, P.on, e), '#ffffff', 0.5 * Math.sin(Math.PI * e));
+}
+function drawGlass(ctx, w, P, px) {
+  const { w: W, h: H, knob: R } = GLASS, travel = W / 2 - H / 2;
+  const col = glassColour(P, w.on), other = w.on < 0.5 ? P.on : P.off;
+  const kx = -travel + 2 * travel * w.pos, pulse = w.pulse || 0, pp = w.pulseP || 0;
+  ctx.translate(0, -34);   // centred on the x-height band of noway
+
+  // 1. soft coloured glow around the glass
+  ctx.save();
+  ctx.shadowColor = rgba(col, 0.38 + 0.3 * pulse); ctx.shadowBlur = (30 + 26 * pulse) * px;
+  ctx.fillStyle = rgba(col, 0.07); pill(ctx, W, H); ctx.fill();
+  ctx.restore();
+
+  // 2. glass body: translucent, lighter at the top
+  let g = ctx.createLinearGradient(0, -H / 2, 0, H / 2);
+  g.addColorStop(0, 'rgba(255,255,255,0.14)'); g.addColorStop(0.55, 'rgba(255,255,255,0.05)'); g.addColorStop(1, 'rgba(255,255,255,0.08)');
+  ctx.fillStyle = g; pill(ctx, W, H); ctx.fill();
+
+  // 3. light inside the glass: the active colour pools around the knob, the other colour waits at the far end
+  ctx.save(); pill(ctx, W, H); ctx.clip();
+  ctx.globalCompositeOperation = 'lighter';   // overlapping light brightens instead of muddying
+  g = ctx.createRadialGradient(kx, 0, 0, kx, 0, W * 0.42);
+  g.addColorStop(0, rgba(col, 0.34 + 0.2 * pulse)); g.addColorStop(0.6, rgba(col, 0.08)); g.addColorStop(1, rgba(col, 0));
+  ctx.fillStyle = g; ctx.fillRect(-W, -H, 2 * W, 2 * H);
+  const fx = w.pos < 0.5 ? travel : -travel;
+  g = ctx.createRadialGradient(fx, 0, 0, fx, 0, H * 0.5);
+  g.addColorStop(0, rgba(other, 0.14 * Math.abs(1 - 2 * w.on))); g.addColorStop(1, rgba(other, 0));
+  ctx.fillStyle = g; ctx.fillRect(-W, -H, 2 * W, 2 * H);
+  ctx.globalCompositeOperation = 'source-over';
+  // top sheen
+  g = ctx.createLinearGradient(0, -H / 2, 0, 0);
+  g.addColorStop(0, 'rgba(255,255,255,0.20)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g; pill(ctx, W - 10, H - 10); ctx.fill();
+  ctx.restore();
+
+  // 4. rim light
+  g = ctx.createLinearGradient(0, -H / 2, 0, H / 2);
+  g.addColorStop(0, 'rgba(255,255,255,0.50)'); g.addColorStop(0.5, 'rgba(255,255,255,0.06)'); g.addColorStop(1, 'rgba(255,255,255,0.22)');
+  ctx.strokeStyle = g; ctx.lineWidth = 1.6; pill(ctx, W - 1.6, H - 1.6); ctx.stroke();
+
+  // 5. pulse ring
+  if (pp > 0 && pp < 1) {
+    ctx.strokeStyle = rgba(P.on, 0.55 * (1 - pp)); ctx.lineWidth = 2.2 * (1 - pp) + 0.6;
+    ctx.beginPath(); ctx.arc(kx, 0, R + 4 + 30 * pp, 0, 7); ctx.stroke();
+  }
+
+  // 6. knob: contact shadow, glow, glossy body, specular
+  const sx = 1 + (w.stretch || 0), sy = 1 - 0.5 * (w.stretch || 0);
+  ctx.save(); ctx.translate(kx, 0); ctx.scale(sx, sy);
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = 10 * px; ctx.shadowOffsetY = 5 * px;
+  ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(0, 0, R - 1, 0, 7); ctx.fill();
+  ctx.restore();
+  ctx.save();
+  ctx.shadowColor = rgba(col, 0.75 + 0.25 * pulse); ctx.shadowBlur = (18 + 18 * pulse) * px;
+  ctx.fillStyle = col; ctx.beginPath(); ctx.arc(0, 0, R, 0, 7); ctx.fill();
+  ctx.restore();
+  g = ctx.createRadialGradient(-R * 0.35, -R * 0.45, R * 0.05, 0, 0, R * 1.05);
+  g.addColorStop(0, mix(col, '#ffffff', 0.6)); g.addColorStop(0.45, col); g.addColorStop(1, mix(col, '#000000', 0.3));
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, R, 0, 7); ctx.fill();
+  g = ctx.createRadialGradient(-R * 0.3, -R * 0.5, 0, -R * 0.3, -R * 0.5, R * 0.5);
+  g.addColorStop(0, 'rgba(255,255,255,0.75)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(-R * 0.3, -R * 0.48, R * 0.42, R * 0.26, -0.35, 0, 7); ctx.fill();
+  ctx.restore();
+}
+
+/* ---------- sound design: a score of synthesized events → one mono track ---------- */
+function rng(seed) { let s = seed >>> 0 || 1; return () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 2147483648 - 1; }
+const SYNTH = {
+  /* mechanical switch: snap + ring + body + latch */
+  click(sr, { gain = 1 }) {
+    const n = Math.round(sr * 0.12), out = new Float32Array(n), r = rng(7);
+    let prev = 0, hp = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i / sr, z = r(); hp = 0.86 * (hp + z - prev); prev = z;
+      const t2 = t - 0.017;
+      out[i] = gain * (hp * Math.exp(-t / 0.0035) * 0.55 + Math.sin(2 * Math.PI * 1900 * t) * Math.exp(-t / 0.010) * 0.18
+        + Math.sin(2 * Math.PI * 190 * t) * Math.exp(-t / 0.028) * 0.34 + (t2 > 0 ? hp * Math.exp(-t2 / 0.0025) * 0.22 : 0));
+    }
+    return out;
+  },
+  /* glass switch: soft tick + a glassy tone that drops a little in pitch */
+  glass(sr, { gain = 1 }) {
+    const n = Math.round(sr * 0.35), out = new Float32Array(n), r = rng(11);
+    let prev = 0, hp = 0, ph1 = 0, ph2 = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i / sr, z = r(); hp = 0.9 * (hp + z - prev); prev = z;
+      ph1 += 2 * Math.PI * (1320 + 260 * Math.exp(-t / 0.02)) / sr; ph2 += 2 * Math.PI * 2640 / sr;
+      out[i] = gain * (hp * Math.exp(-t / 0.002) * 0.35 + Math.sin(ph1) * Math.exp(-t / 0.09) * 0.22
+        + Math.sin(ph2) * Math.exp(-t / 0.05) * 0.06 + Math.sin(2 * Math.PI * 160 * t) * Math.exp(-t / 0.03) * 0.2);
+    }
+    return out;
+  },
+  /* letter landing: tiny, dry tick */
+  tick(sr, { gain = 0.3, tone = 2600, seed = 3 }) {
+    const n = Math.round(sr * 0.05), out = new Float32Array(n), r = rng(seed);
+    let prev = 0, hp = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i / sr, z = r(); hp = 0.8 * (hp + z - prev); prev = z;
+      out[i] = gain * (hp * Math.exp(-t / 0.0018) * 0.8 + Math.sin(2 * Math.PI * tone * t) * Math.exp(-t / 0.006) * 0.4);
+    }
+    return out;
+  },
+  /* soft appearance: low rounded pop */
+  pop(sr, { gain = 0.35, f0 = 420, f1 = 220 }) {
+    const n = Math.round(sr * 0.18), out = new Float32Array(n);
+    let ph = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i / sr; ph += 2 * Math.PI * (f1 + (f0 - f1) * Math.exp(-t / 0.03)) / sr;
+      out[i] = gain * Math.sin(ph) * Math.min(1, t / 0.003) * Math.exp(-t / 0.05);
+    }
+    return out;
+  },
+  /* movement: band-passed noise whose centre sweeps from f0 to f1 */
+  whoosh(sr, { dur = 0.4, gain = 0.25, f0 = 500, f1 = 2500, q = 1.4, seed = 5 }) {
+    const n = Math.round(sr * dur), out = new Float32Array(n), r = rng(seed);
+    let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    for (let i = 0; i < n; i++) {
+      const p = i / n, f = f0 * Math.pow(f1 / f0, p);
+      const w0 = 2 * Math.PI * f / sr, al = Math.sin(w0) / (2 * q), a0 = 1 + al;
+      const b0 = al / a0, b2 = -al / a0, a1 = -2 * Math.cos(w0) / a0, a2 = (1 - al) / a0;
+      const x = r(), y = b0 * x + b2 * x2 - a1 * y1 - a2 * y2;
+      x2 = x1; x1 = x; y2 = y1; y1 = y;
+      out[i] = gain * y * Math.pow(Math.sin(Math.PI * Math.pow(p, 0.75)), 2);
+    }
+    return out;
+  },
+  /* tension: very quiet low friction that builds */
+  creak(sr, { dur = 0.45, gain = 0.12 }) {
+    const n = Math.round(sr * dur), out = new Float32Array(n), r = rng(9);
+    let lp = 0;
+    for (let i = 0; i < n; i++) {
+      const p = i / n; lp += 0.04 * (r() - lp);
+      const grain = Math.sin(2 * Math.PI * (90 + 40 * p) * i / sr) > 0.6 ? 1 : 0.3;
+      out[i] = gain * lp * 6 * grain * p * p;
+    }
+    return out;
+  },
+  /* resolve: airy two-note chime under the final lockup */
+  chime(sr, { gain = 0.16, notes = [659.25, 987.77], decay = 0.55, dur = 0.9 }) {
+    const n = Math.round(sr * dur), out = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const t = i / sr, env = Math.min(1, t / 0.006) * Math.exp(-t / decay);
+      let v = 0;
+      notes.forEach((f, j) => { v += Math.sin(2 * Math.PI * f * t) + 0.25 * Math.sin(2 * Math.PI * f * 2.01 * t) * Math.exp(-t / 0.15); });
+      out[i] = gain * env * v / notes.length;
+    }
+    return out;
+  },
+  /* light pulse: a high, quick shimmer */
+  shimmer(sr, { gain = 0.07, f = 3520, dur = 0.4 }) {
+    const n = Math.round(sr * dur), out = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const t = i / sr, env = Math.min(1, t / 0.01) * Math.exp(-t / 0.12);
+      out[i] = gain * env * (Math.sin(2 * Math.PI * f * t) + 0.5 * Math.sin(2 * Math.PI * f * 1.5 * t));
+    }
+    return out;
+  },
+};
+function renderScore(score, sr, D) {
+  const out = new Float32Array(Math.ceil(sr * D));
+  for (const ev of score) {
+    const s = SYNTH[ev.type](sr, ev), o = Math.round(ev.at * sr);
+    for (let i = 0; i < s.length && o + i < out.length; i++) if (o + i >= 0) out[o + i] += s[i];
+  }
+  const fade = Math.round(sr * 0.05);   // no click at the loop point
+  for (let i = 0; i < out.length; i++) {
+    out[i] = Math.tanh(out[i] * 1.1);
+    if (i > out.length - fade) out[i] *= (out.length - i) / fade;
+  }
   return out;
 }
 
@@ -101,8 +275,9 @@ html,body{height:100%}
 body{margin:0;background:var(--page);color:var(--ink);font:500 15px/1.4 Inter,system-ui,sans-serif;overflow-x:clip}
 main{min-height:100%;display:flex;flex-direction:column;justify-content:center;gap:16px;padding:16px}
 .stage,.bar{width:min(100%,calc((100dvh - 200px) * var(--ar)));min-width:min(100%,320px);margin-inline:auto}
-.stage{aspect-ratio:var(--ar)}
-.stage svg{display:block;width:100%;height:100%}
+.stage{aspect-ratio:var(--ar);position:relative}
+.stage svg,.stage canvas{display:block;width:100%;height:100%}
+.stage canvas{position:absolute;inset:0;pointer-events:none}
 .bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px}
 button{font:600 14px/1 Inter,system-ui,sans-serif;color:var(--ink);background:#1b1b1b;border:0;border-radius:999px;height:44px;padding:0 16px;cursor:pointer}
 button:hover{background:#262626}
@@ -130,35 +305,36 @@ const PAUSE = 'M3 2h3.5v12H3zM9.5 2H13v12H9.5z', PLAY = 'M4 2l10 6-10 6z';
 /* ================================================================= */
 function mount(cfg) {
   const NS = 'http://www.w3.org/2000/svg';
-  const st = { fmt: cfg.format || '16x9', pal: cfg.palette || 'dark' };
+  const pals = cfg.palettes || Object.keys(PALETTES);
+  const st = { fmt: cfg.format || '16x9', pal: cfg.palette || pals[0] };
+  const hasSound = !!(cfg.score && cfg.score.length);
   const style = document.createElement('style'); style.textContent = CSS; document.head.appendChild(style);
   const app = document.getElementById('app');
   app.innerHTML = `
-  <div class="stage"><svg id="kv" role="img" aria-label="${cfg.label}"></svg></div>
+  <div class="stage"><svg id="kv" role="img" aria-label="${cfg.label}"></svg>${cfg.toggle ? '<canvas id="ov" aria-hidden="true"></canvas>' : ''}</div>
   <div class="bar">
     <button id="play" class="icon" aria-label="Pause" title="Play / pause (Space)"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path id="playIcon" fill="currentColor" d="${PAUSE}"/></svg></button>
     <button id="replay" title="Replay (R)">Replay</button>
     <div class="scrub"><input id="scrub" type="range" min="0" step="0.001" aria-label="Timeline"><span id="time" class="time"></span></div>
     <label class="chk"><input id="loop" type="checkbox" checked> Loop</label>
-    ${cfg.clickAt != null ? '<button id="sound" aria-pressed="true" title="Click sound">Sound on</button>' : ''}
+    ${hasSound ? '<button id="sound" aria-pressed="true" title="Sound (M)">Sound on</button>' : ''}
     <div class="seg" role="group" aria-label="Format">${Object.entries(FORMATS).map(([k, f]) => `<button data-fmt="${k}" aria-pressed="${k === st.fmt}">${f.label}</button>`).join('')}</div>
-    <div class="seg" role="group" aria-label="Colours">${Object.entries(PALETTES).map(([k, p]) => `<button data-pal="${k}" aria-pressed="${k === st.pal}">${p.label}</button>`).join('')}</div>
+    ${pals.length > 1 ? `<div class="seg" role="group" aria-label="Colours">${pals.map(k => `<button data-pal="${k}" aria-pressed="${k === st.pal}">${PALETTES[k].label}</button>`).join('')}</div>` : ''}
     <div class="exp"><button id="mp4" class="go">Export MP4</button><button id="gif">Export GIF</button></div>
     <div id="status" class="status" aria-live="polite"></div>
   </div>`;
   const $ = id => document.getElementById(id);
-  const svg = $('kv');
+  const svg = $('kv'), ov = $('ov'), octx = ov && ov.getContext('2d');
 
-  /* --- scene graph: one persistent node per glyph --- */
+  /* --- scene graph: one persistent SVG node per glyph --- */
   const bg = document.createElementNS(NS, 'rect');
   const world = document.createElementNS(NS, 'g');
   svg.append(bg, world);
-  // The mark sits in its own group so a page can mask it (state.markClip = world x left edge).
-  const clipId = 'kv-mark-clip';
-  world.innerHTML = `<clipPath id="${clipId}" clipPathUnits="userSpaceOnUse"><rect x="-1e5" y="-1e5" width="2e5" height="2e5"/></clipPath>`;
+  // The mark sits in its own group so a page can mask it (state.markClip = world x of the left edge).
+  world.innerHTML = '<clipPath id="kv-mark-clip" clipPathUnits="userSpaceOnUse"><rect x="-1e5" y="-1e5" width="2e5" height="2e5"/></clipPath>';
   const clipRect = world.firstChild.firstChild;
   const markG = document.createElementNS(NS, 'g');
-  markG.setAttribute('clip-path', `url(#${clipId})`);
+  markG.setAttribute('clip-path', 'url(#kv-mark-clip)');
   world.appendChild(markG);
   const nodes = {}, paths = {};
   for (const id of ALL) {
@@ -167,13 +343,6 @@ function mount(cfg) {
     p.setAttribute('transform', `translate(${LOGO[id].ox} ${LOGO[id].oy})`);
     (MARK.includes(id) ? markG : world).appendChild(p);
     nodes[id] = p; paths[id] = new Path2D(LOGO[id].d);
-  }
-  let swNode = null;
-  if (cfg.toggle) {
-    swNode = document.createElementNS(NS, 'g');
-    swNode.innerHTML = `<rect x="${-SW.plateW / 2}" y="${-SW.plateH / 2}" width="${SW.plateW}" height="${SW.plateH}" rx="${SW.plateH / 2}"/>
-      <circle r="${SW.hole}"/><g><line x1="0" y1="0" x2="0" y2="${-SW.lever}" stroke-width="${SW.stem}" stroke-linecap="round"/><circle cy="${-SW.lever}" r="${SW.knob}"/></g>`;
-    world.appendChild(swNode);
   }
 
   /* --- measure ink boxes (abs logo units) --- */
@@ -184,29 +353,39 @@ function mount(cfg) {
     BB[id] = { l: o.ox + b.x, r: o.ox + b.x + b.width, t: o.oy + b.y, b: o.oy + b.y + b.height };
   }
   const baseline = LOGO.n.oy;
-  const plateCY = baseline - SW.plateH / 2;
   const CY = (Math.min(...ALL.map(i => BB[i].t)) + Math.max(...ALL.map(i => BB[i].b))) / 2;
+  const geom = geomOf(cfg.toggle);
 
-  /* --- layouts: dx per glyph (+ switch x), composition centred on x = 0 --- */
+  /* --- layouts: world x of each glyph origin (+ switch centre), composition centred on x = 0 --- */
   function layout({ ids, gap = 0, sw = false }) {
     const dx = {};
     for (const id of ALL) dx[id] = gap && ['w', 'a', 'y'].includes(id) ? gap : 0;
     let L = Math.min(...ids.map(i => BB[i].l + dx[i])), R = Math.max(...ids.map(i => BB[i].r + dx[i]));
     let swx = null;
-    if (sw) { swx = L - SW.gap - SW.plateW / 2; L = swx - SW.plateW / 2; }
-    const shift = -(L + R) / 2;
-    const x = {};
-    for (const id of ALL) x[id] = LOGO[id].ox + dx[id] + shift;    // world x of each glyph's origin
+    if (sw) { swx = L - geom.gap - geom.w / 2; L = swx - geom.w / 2; }
+    const shift = -(L + R) / 2, x = {};
+    for (const id of ALL) x[id] = LOGO[id].ox + dx[id] + shift;
     return { x, sw: swx == null ? null : swx + shift, width: R - L };
   }
   const L = Object.fromEntries(Object.entries(cfg.layouts).map(([k, v]) => [k, layout(v)]));
   const maxW = Math.max(...Object.values(L).map(l => l.width));
   const scaleFor = f => f.fit * f.W / maxW;
 
-  /* --- shared state → draw --- */
+  /* --- drawing --- */
   const colourOf = id => PALETTES[st.pal][MARK.includes(id) ? 'mark' : 'ink'];
-  function renderSVG(s) {
-    const f = FORMATS[st.fmt], P = PALETTES[st.pal];
+  function toWorld(ctx, f, s) {
+    ctx.translate(f.W / 2, f.H / 2); ctx.scale(scaleFor(f) * s.scale, scaleFor(f) * s.scale); ctx.translate(0, -CY);
+  }
+  function drawSwitch(ctx, s, px) {
+    if (!cfg.toggle || !s.sw) return;
+    ctx.save();
+    ctx.globalAlpha = (s.sw.alpha ?? 1) * s.alpha;
+    ctx.translate(s.sw.x, baseline);
+    if (cfg.toggle === 'glass') drawGlass(ctx, s.sw, PALETTES[st.pal], px); else drawLever(ctx, s.sw, PALETTES[st.pal]);
+    ctx.restore();
+  }
+  function renderPreview(s) {
+    const f = FORMATS[st.fmt];
     world.setAttribute('transform', `translate(${f.W / 2} ${f.H / 2}) scale(${(scaleFor(f) * s.scale).toFixed(5)}) translate(0 ${-CY})`);
     world.setAttribute('opacity', s.alpha.toFixed(4));
     clipRect.setAttribute('x', s.markClip != null ? s.markClip.toFixed(3) : -1e5);
@@ -217,21 +396,20 @@ function mount(cfg) {
       n.setAttribute('transform', `translate(${g.x.toFixed(3)} ${LOGO[id].oy})`);
       n.setAttribute('fill', colourOf(id));
     }
-    if (swNode) {
-      const w = s.sw, lever = mix(P.leverOff, P.leverOn, w.on);
-      swNode.setAttribute('transform', `translate(${w.x.toFixed(3)} ${(plateCY + w.recoil).toFixed(3)})`);
-      swNode.setAttribute('opacity', (w.alpha ?? 1).toFixed(4));
-      const [plate, hole, arm] = swNode.children;
-      plate.setAttribute('fill', P.plate); hole.setAttribute('fill', P.hole);
-      arm.setAttribute('transform', `rotate(${w.angle.toFixed(3)})`);
-      arm.children[0].setAttribute('stroke', lever); arm.children[1].setAttribute('fill', lever);
+    if (octx) {
+      const r = ov.getBoundingClientRect(), d = devicePixelRatio || 1;
+      const w = Math.round(r.width * d), h = Math.round(r.height * d);
+      if (ov.width !== w || ov.height !== h) { ov.width = w; ov.height = h; }
+      const k = w / f.W;
+      octx.setTransform(1, 0, 0, 1, 0, 0); octx.clearRect(0, 0, w, h);
+      octx.setTransform(k, 0, 0, k, 0, 0); toWorld(octx, f, s);
+      drawSwitch(octx, s, k * scaleFor(f) * s.scale);
     }
   }
   function drawCanvas(ctx, s, f = FORMATS[st.fmt], k = 1) {
-    const P = PALETTES[st.pal];
     ctx.setTransform(k, 0, 0, k, 0, 0);
-    ctx.globalAlpha = 1; ctx.fillStyle = P.bg; ctx.fillRect(0, 0, f.W, f.H);
-    ctx.translate(f.W / 2, f.H / 2); ctx.scale(scaleFor(f) * s.scale, scaleFor(f) * s.scale); ctx.translate(0, -CY);
+    ctx.globalAlpha = 1; ctx.fillStyle = PALETTES[st.pal].bg; ctx.fillRect(0, 0, f.W, f.H);
+    toWorld(ctx, f, s);
     for (const id of ALL) {
       const g = s.glyphs[id]; if (!g || g.alpha <= 0) continue;
       ctx.globalAlpha = g.alpha * s.alpha; ctx.fillStyle = colourOf(id);
@@ -239,51 +417,45 @@ function mount(cfg) {
       if (s.markClip != null && MARK.includes(id)) { ctx.beginPath(); ctx.rect(s.markClip, -1e5, 2e5, 2e5); ctx.clip(); }
       ctx.translate(g.x, LOGO[id].oy); ctx.fill(paths[id]); ctx.restore();
     }
-    if (swNode) {
-      const w = s.sw, lever = mix(P.leverOff, P.leverOn, w.on);
-      ctx.globalAlpha = (w.alpha ?? 1) * s.alpha;
-      ctx.save(); ctx.translate(w.x, plateCY + w.recoil);
-      ctx.fillStyle = P.plate; ctx.beginPath(); ctx.roundRect(-SW.plateW / 2, -SW.plateH / 2, SW.plateW, SW.plateH, SW.plateH / 2); ctx.fill();
-      ctx.fillStyle = P.hole; ctx.beginPath(); ctx.arc(0, 0, SW.hole, 0, 7); ctx.fill();
-      ctx.rotate(w.angle * Math.PI / 180);
-      ctx.strokeStyle = lever; ctx.lineWidth = SW.stem; ctx.lineCap = 'round';
-      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -SW.lever); ctx.stroke();
-      ctx.fillStyle = lever; ctx.beginPath(); ctx.arc(0, -SW.lever, SW.knob, 0, 7); ctx.fill();
-      ctx.restore();
-    }
+    ctx.globalAlpha = 1;
+    drawSwitch(ctx, s, k * scaleFor(f) * s.scale);
     ctx.globalAlpha = 1;
   }
   const stateAt = t => cfg.frame(Math.min(cfg.duration, Math.max(0, t)), L);
 
-  function applyFormat() {
+  function applyLook() {
     const f = FORMATS[st.fmt];
     svg.setAttribute('viewBox', `0 0 ${f.W} ${f.H}`);
     bg.setAttribute('width', f.W); bg.setAttribute('height', f.H);
     bg.setAttribute('fill', PALETTES[st.pal].bg);
     document.documentElement.style.setProperty('--ar', f.W / f.H);
   }
-  applyFormat();
+  applyLook();
 
-  /* --- sound (live preview) --- */
-  let actx = null, clickBuf = null, soundOn = cfg.clickAt != null;
+  /* --- sound: the whole score is rendered once, then played from the playhead --- */
+  const D = cfg.duration;
+  let actx = null, track = null, voice = null, soundOn = hasSound;
   function ensureAudio() {
-    if (actx || cfg.clickAt == null) return;
+    if (actx || !hasSound) return;
     try {
       actx = new AudioContext();
-      const s = clickSamples(actx.sampleRate);
-      clickBuf = actx.createBuffer(1, s.length, actx.sampleRate); clickBuf.copyToChannel(s, 0);
+      const pcm = renderScore(cfg.score, actx.sampleRate, D);
+      track = actx.createBuffer(1, pcm.length, actx.sampleRate); track.copyToChannel(pcm, 0);
     } catch { actx = null; }
   }
-  function playClick() {
-    if (!soundOn || !actx || !clickBuf) return;
+  function stopAudio() { if (voice) { try { voice.stop(); } catch {} voice = null; } }
+  function startAudio(from) {
+    stopAudio();
+    if (!soundOn || !actx || !track || from >= D - 0.02) return;
     if (actx.state === 'suspended') actx.resume().catch(() => {});
-    const src = actx.createBufferSource(); src.buffer = clickBuf; src.connect(actx.destination); src.start();
+    voice = actx.createBufferSource(); voice.buffer = track; voice.connect(actx.destination);
+    voice.start(0, Math.max(0, from));
   }
   addEventListener('pointerdown', ensureAudio, { capture: true });
   addEventListener('keydown', ensureAudio, { capture: true });
 
   /* --- playback --- */
-  const D = cfg.duration, scrub = $('scrub'), loopEl = $('loop'), statusEl = $('status');
+  const scrub = $('scrub'), loopEl = $('loop'), statusEl = $('status');
   scrub.max = D;
   let t = 0, playing = false, last = null;
   const say = h => { statusEl.innerHTML = h; };
@@ -291,19 +463,18 @@ function mount(cfg) {
     playing = p; last = null;
     $('play').setAttribute('aria-label', p ? 'Pause' : 'Play');
     $('playIcon').setAttribute('d', p ? PAUSE : PLAY);
+    if (p) startAudio(t); else stopAudio();
   }
   function tick(now) {
     if (playing) {
-      const t0 = t;
       if (last != null) t += (now - last) / 1000;
       last = now;
-      if (cfg.clickAt != null && t0 < cfg.clickAt && t >= cfg.clickAt) playClick();
       if (t >= D) {
-        if (loopEl.checked) { t = t - D; if (cfg.clickAt != null && t >= cfg.clickAt) playClick(); }
+        if (loopEl.checked) { t -= D; startAudio(t); }
         else { t = D; setPlaying(false); }
       }
     }
-    renderSVG(stateAt(t));
+    renderPreview(stateAt(t));
     scrub.value = t;
     $('time').textContent = `${t.toFixed(2)} / ${D.toFixed(2)}s`;
     requestAnimationFrame(tick);
@@ -311,31 +482,34 @@ function mount(cfg) {
   $('play').onclick = () => { if (!playing && t >= D - 1e-3) t = 0; setPlaying(!playing); };
   $('replay').onclick = () => { t = 0; setPlaying(true); };
   scrub.oninput = () => { setPlaying(false); t = +scrub.value; };
-  if ($('sound')) $('sound').onclick = e => {
+  const toggleSound = () => {
+    const b = $('sound'); if (!b) return;
     soundOn = !soundOn;
-    e.currentTarget.setAttribute('aria-pressed', soundOn);
-    e.currentTarget.textContent = soundOn ? 'Sound on' : 'Sound off';
+    b.setAttribute('aria-pressed', soundOn); b.textContent = soundOn ? 'Sound on' : 'Sound off';
+    if (soundOn && playing) startAudio(t); else stopAudio();
   };
+  if ($('sound')) $('sound').onclick = toggleSound;
   app.querySelectorAll('[data-fmt]').forEach(b => b.onclick = () => {
     st.fmt = b.dataset.fmt;
     app.querySelectorAll('[data-fmt]').forEach(x => x.setAttribute('aria-pressed', x === b));
-    applyFormat();
+    applyLook();
   });
   app.querySelectorAll('[data-pal]').forEach(b => b.onclick = () => {
     st.pal = b.dataset.pal;
     app.querySelectorAll('[data-pal]').forEach(x => x.setAttribute('aria-pressed', x === b));
-    applyFormat();
+    applyLook();
   });
   addEventListener('keydown', e => {
     if (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') return;
     if (e.code === 'Space') { e.preventDefault(); $('play').click(); }
     else if (e.key === 'r' || e.key === 'R') $('replay').click();
+    else if (e.key === 'm' || e.key === 'M') toggleSound();
     else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
       setPlaying(false); t = Math.min(D, Math.max(0, t + (e.key === 'ArrowRight' ? 1 : -1) / 60));
     }
   });
 
-  /* --- MP4 export: every frame rendered exactly, click mixed into the audio track --- */
+  /* --- MP4 export: every frame rendered exactly; the score becomes the audio track --- */
   async function makeMP4(onProgress = () => {}) {
     const f = FORMATS[st.fmt], fps = 60, n = Math.round(D * fps);
     const cv = document.createElement('canvas'); cv.width = f.W; cv.height = f.H;
@@ -348,9 +522,9 @@ function mount(cfg) {
     if (!window.Mp4Muxer) await loadScript(new URL('vendor/mp4-muxer.js', document.baseURI).href);
 
     let audio = null;
-    if (cfg.clickAt != null && 'AudioEncoder' in window) {
+    if (hasSound && 'AudioEncoder' in window) {
       for (const [codec, mux] of [['mp4a.40.2', 'aac'], ['opus', 'opus']]) {
-        try { if ((await AudioEncoder.isConfigSupported({ codec, sampleRate: 48000, numberOfChannels: 1, bitrate: 128000 })).supported) { audio = { codec, mux }; break; } } catch {}
+        try { if ((await AudioEncoder.isConfigSupported({ codec, sampleRate: 48000, numberOfChannels: 1, bitrate: 160000 })).supported) { audio = { codec, mux }; break; } } catch {}
       }
     }
     const { Muxer, ArrayBufferTarget } = Mp4Muxer, target = new ArrayBufferTarget();
@@ -373,8 +547,8 @@ function mount(cfg) {
     await venc.flush();
     if (audio) {
       const aenc = new AudioEncoder({ output: (c, m) => muxer.addAudioChunk(c, m), error: e => { failure = e; } });
-      aenc.configure({ codec: audio.codec, sampleRate: 48000, numberOfChannels: 1, bitrate: 128000 });
-      const pcm = trackSamples(48000, D, cfg.clickAt);
+      aenc.configure({ codec: audio.codec, sampleRate: 48000, numberOfChannels: 1, bitrate: 160000 });
+      const pcm = renderScore(cfg.score, 48000, D);
       for (let o = 0; o < pcm.length; o += 4800) {
         const part = pcm.slice(o, o + 4800);
         const ad = new AudioData({ format: 'f32-planar', sampleRate: 48000, numberOfFrames: part.length, numberOfChannels: 1, timestamp: Math.round(o / 48000 * 1e6), data: part });
@@ -384,7 +558,7 @@ function mount(cfg) {
     }
     if (failure) throw failure;
     muxer.finalize();
-    return { blob: new Blob([target.buffer], { type: 'video/mp4' }), ext: 'mp4', note: cfg.clickAt != null && !audio ? ' (silent: this browser cannot encode audio)' : '' };
+    return { blob: new Blob([target.buffer], { type: 'video/mp4' }), ext: 'mp4', note: hasSound && !audio ? ' (silent: this browser cannot encode audio)' : '' };
   }
   async function recordFallback(cv, ctx, f, onProgress) {
     const types = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'];
@@ -407,23 +581,32 @@ function mount(cfg) {
     return { blob: new Blob(parts, { type: mime.split(';')[0] }), ext: mime.startsWith('video/mp4') ? 'mp4' : 'webm', note: ' (silent, real-time recording)' };
   }
 
-  /* --- GIF export: palette = ramps between every pair of the look's colours --- */
-  function gifPalette() {
-    const P = PALETTES[st.pal];
-    const keys = [...new Set([P.bg, P.ink, P.mark, ...(cfg.toggle ? [P.plate, P.hole, P.leverOff, P.leverOn] : [])])].map(hexRGB);
-    const pal = keys.map(k => k.slice()), steps = Math.max(2, Math.floor((256 - keys.length) / (keys.length * (keys.length - 1) / 2)) + 1);
-    for (let i = 0; i < keys.length; i++) for (let j = i + 1; j < keys.length; j++)
-      for (let s = 1; s < steps; s++) pal.push(keys[i].map((v, c) => Math.round(v + (keys[j][c] - v) * s / steps)));
+  /* --- GIF export: 256-colour palette learnt from the animation's own frames --- */
+  async function gifPalette(ctx, w, h, k, f) {
+    // Sample a handful of frames, bucket colours (5 bits/channel), keep the most frequent 256.
+    const counts = new Map();
+    for (const tt of [0.3, 0.6, 0.9, 1.0, 1.05, 1.1, 1.2, 1.4, 1.7, 2.2].map(x => x * D / 2.5)) {
+      drawCanvas(ctx, stateAt(tt), f, k);
+      const px = ctx.getImageData(0, 0, w, h).data;
+      for (let q = 0; q < px.length; q += 4) { const key = ((px[q] >> 3) << 10) | ((px[q + 1] >> 3) << 5) | (px[q + 2] >> 3); counts.set(key, (counts.get(key) || 0) + 1); }
+      await sleep(0);
+    }
+    const P = PALETTES[st.pal], must = [P.bg, P.ink, P.mark, P.off, P.on].map(hexRGB);
+    const pal = must.slice();
+    const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([key]) => [((key >> 10) & 31) * 8 + 4, ((key >> 5) & 31) * 8 + 4, (key & 31) * 8 + 4]);
+    for (const c of ranked) {
+      if (pal.length >= 256) break;
+      if (!pal.some(p => Math.abs(p[0] - c[0]) + Math.abs(p[1] - c[1]) + Math.abs(p[2] - c[2]) < 12)) pal.push(c);
+    }
     while (pal.length < 256) pal.push([0, 0, 0]);
-    const used = Math.min(pal.length, 256);
     const lut = new Uint8Array(32768);
     for (let r = 0; r < 32; r++) for (let g = 0; g < 32; g++) for (let b = 0; b < 32; b++) {
       const R = r * 8 + 4, G = g * 8 + 4, B = b * 8 + 4;
       let best = 0, bd = Infinity;
-      for (let i = 0; i < used; i++) { const p = pal[i], d = (p[0] - R) ** 2 + (p[1] - G) ** 2 + (p[2] - B) ** 2; if (d < bd) { bd = d; best = i; } }
+      for (let i = 0; i < 256; i++) { const p = pal[i], d = (p[0] - R) ** 2 + (p[1] - G) ** 2 + (p[2] - B) ** 2; if (d < bd) { bd = d; best = i; } }
       lut[(r << 10) | (g << 5) | b] = best;
     }
-    return { pal: pal.slice(0, 256), lut };
+    return { pal, lut };
   }
   function lzw(idx, minSize, out) {
     const clear = 1 << minSize, eoi = clear + 1;
@@ -450,7 +633,7 @@ function mount(cfg) {
     const f = FORMATS[st.fmt], k = 0.5, w = Math.round(f.W * k), h = Math.round(f.H * k), fps = 50, delay = 2;
     const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
     const ctx = cv.getContext('2d', { willReadFrequently: true });
-    const { pal, lut } = gifPalette(), n = Math.round(D * fps);
+    const { pal, lut } = await gifPalette(ctx, w, h, k, f), n = Math.round(D * fps);
     const u16 = v => [v & 255, v >> 8];
     const head = [...'GIF89a'].map(c => c.charCodeAt(0)).concat(u16(w), u16(h), [0xF7, 0, 0]);
     for (const p of pal) head.push(...p);
@@ -501,13 +684,43 @@ function mount(cfg) {
   $('mp4').onclick = () => runExport('mp4');
   $('gif').onclick = () => runExport('gif');
 
-  say(`Space plays or pauses, R replays, arrow keys step one frame. MP4 is full size at 60 fps${cfg.clickAt != null ? ' with the click' : ''}; GIF is half size at 50 fps.`);
+  say(`Space plays or pauses, R replays, ${hasSound ? 'M mutes, ' : ''}arrow keys step one frame. MP4 is full size at 60 fps${hasSound ? ' with sound' : ''}; GIF is half size at 50 fps and silent.`);
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   t = reduce ? D : 0;
   setPlaying(!reduce);
   requestAnimationFrame(tick);
-  window.__knoway = { stateAt, makeMP4, makeGIF, L, BB, LOGO, SW, set: o => { Object.assign(st, o); applyFormat(); } };
+  window.__knoway = { stateAt, makeMP4, makeGIF, L, BB, LOGO, renderScore: sr => renderScore(cfg.score || [], sr, D), set: o => { Object.assign(st, o); applyLook(); } };
 }
 
-window.Knoway = { mount, bezier, prog, MARK, TEXT, ALL, SW };
+/* ---------- the shared type motion: no way → (k)no way → (k)noway ----------
+   TL needs kIn, sep, wMove, noShift, aMove, yMove. Options:
+   - default: the (k) slides in from the left (travel, logo units) and fades up
+   - swX + travel: the (k) rides with a switch at swX and slides out from behind it */
+const EASE = { io: bezier(0.75, 0, 0.25, 1), w: bezier(0.80, 0, 0.10, 1) };
+const P3 = { p1: 'noShift', k: 'noShift', p2: 'noShift', n: 'noShift', o: 'noShift', w: 'wMove', a: 'aMove', y: 'yMove' };
+const K_ORDER = ['p2', 'k', 'p1'];   // the leading piece moves first, so the mark never collides with itself
+function wordMotion(t, { s1, s2, f }, TL, o = {}) {
+  const e2 = EASE.io(prog(t, TL.kIn)), glyphs = {};
+  for (const id of ALL) {
+    const e3 = (id === 'w' ? EASE.w : EASE.io)(prog(t, TL[P3[id]]));
+    let x, alpha = 1;
+    if (MARK.includes(id)) {
+      const p = EASE.io(prog(t, [TL.kIn[0] + K_ORDER.indexOf(id) * (o.stagger ?? 0.035), TL.kIn[1]]));
+      if (o.swX == null) {
+        x = s2.x[id] - (o.travel ?? 160) * (1 - p) + (f.x[id] - s2.x[id]) * e3;
+        alpha = Math.min(1, prog(t, [TL.kIn[0] + K_ORDER.indexOf(id) * (o.stagger ?? 0.035), TL.kIn[1]]) / 0.4);
+      } else x = o.swX + (s2.x[id] - s2.sw) - o.travel * (1 - p);
+    } else {
+      x = s1.x[id] + (s2.x[id] - s1.x[id]) * e2 + (f.x[id] - s2.x[id]) * e3;
+      if (id === 'a' || id === 'y') x += (o.sep ?? 10) * EASE.io(prog(t, TL.sep)) * (1 - e3);
+    }
+    glyphs[id] = { x, alpha };
+  }
+  return glyphs;
+}
+/* Where a switch sits at time t (it travels with the composition as it recentres). */
+const switchX = (t, { s1, s2, f }, TL) =>
+  s1.sw + (s2.sw - s1.sw) * EASE.io(prog(t, TL.kIn)) + (f.sw - s2.sw) * EASE.io(prog(t, TL.noShift));
+
+window.Knoway = { mount, bezier, prog, wordMotion, switchX, EASE, MARK, TEXT, ALL, SW, GLASS, geomOf };
 })();

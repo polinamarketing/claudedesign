@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>(k)noway glass toggle animation</title>
+<meta name="claude:search" content="A 2.5 second brand animation for (k)noway: a glass pill toggle with a glossy glowing knob slides from a pink off state to a lime on state with a soft click and light pulse, and triggers no way turning into (k)noway as the (k) mark slides out and the w joins no. Real logo glyphs, sound design, MP4 and GIF export, 16:9 or 4:5.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600&display=swap" rel="stylesheet">
+</head>
+<body>
+<main id="app"></main>
+<script src="logo-data.js"></script>
+<script src="engine.js"></script>
+<script>
+{
+/* (k)noway glass toggle: 2.5 s. A glass pill switch slides from pink OFF to lime ON,
+   pulses with light, and that moment triggers the type. This file is the timeline
+   and the sound score; the switch is drawn by drawGlass() in engine.js. */
+const { bezier, prog, wordMotion, switchX, MARK, TEXT, GLASS } = Knoway;
+
+const ease = { io: bezier(0.75, 0, 0.25, 1), out: bezier(0.20, 0.8, 0.2, 1), slide: bezier(0.65, 0, 0.2, 1) };
+const GAP = 52;
+const CLICK = 0.95;   // the knob seats in the ON position
+
+const TL = {
+  appear:  [0.00, 0.25],   // no way + glowing pink switch
+  charge:  [0.40, 0.62],   // the pink glow gathers before the move
+  slide:   [0.60, 1.00],   // knob glides across the glass
+  colour:  [0.78, 0.98],   // pink → lime, through a white-hot instant
+  pulse:   [CLICK, 1.40],  // light pulse as it seats
+  kIn:     [CLICK, 1.29],  // (k) slides out from behind the switch
+  sep:     [0.99, 1.09],
+  wMove:   [1.03, 1.43],
+  noShift: [1.03, 1.49],
+  aMove:   [1.11, 1.55],
+  yMove:   [1.17, 1.63],   // locked by 1.65, held to 2.5
+};
+
+const SCORE = [
+  { type: 'pop',     at: 0.00, gain: 0.22, f0: 520, f1: 300 },
+  { type: 'whoosh',  at: 0.60, dur: 0.36, f0: 900, f1: 3200, q: 2.2, gain: 0.13, seed: 12 }, // knob glides
+  { type: 'glass',   at: CLICK, gain: 1.0 },                                    // the click
+  { type: 'shimmer', at: CLICK + 0.01, gain: 0.06 },                            // light pulse
+  { type: 'whoosh',  at: CLICK, dur: 0.30, f0: 700, f1: 2200, gain: 0.16 },     // (k) slides out
+  { type: 'tick',    at: 1.21, gain: 0.24, tone: 2300, seed: 3 },               // (k) lands
+  { type: 'whoosh',  at: 1.03, dur: 0.34, f0: 2600, f1: 700, gain: 0.18, seed: 8 }, // w travels
+  { type: 'tick',    at: 1.32, gain: 0.30, tone: 2000, seed: 6 },               // w docks
+  { type: 'tick',    at: 1.44, gain: 0.14, tone: 2500, seed: 7 },
+  { type: 'tick',    at: 1.52, gain: 0.10, tone: 2800, seed: 9 },
+  { type: 'chime',   at: 1.58, gain: 0.14, notes: [783.99, 1174.66] },
+];
+
+function frame(t, L) {
+  const swX = switchX(t, L, TL);
+  const travel = L.s2.x.p2 + 43 - (L.s2.sw + GLASS.w / 2);   // 43 = ink right edge of ")"
+  const pos = ease.slide(prog(t, TL.slide));
+  const vel = (ease.slide(prog(t + 0.005, TL.slide)) - ease.slide(prog(t - 0.005, TL.slide))) / 0.01; // per second
+  const pp = prog(t, TL.pulse);
+  const charge = Math.sin(Math.PI * prog(t, [TL.charge[0], TL.slide[0] + 0.15])) * 0.35;
+  return {
+    scale: 0.96 + 0.04 * ease.out(prog(t, TL.appear)),
+    alpha: prog(t, [0, 0.08]),
+    glyphs: wordMotion(t, L, TL, { swX, travel, stagger: 0.03 }),
+    markClip: swX + GLASS.w / 2,
+    sw: {
+      x: swX,
+      pos,
+      on: ease.io(prog(t, TL.colour)),
+      stretch: Math.min(0.14, vel * 0.03),
+      pulse: Math.max(charge, pp > 0 && pp < 1 ? (1 - pp) ** 3 : 0),
+      pulseP: pp,
+    },
+  };
+}
+
+Knoway.mount({
+  label: 'A glass switch slides from pink to lime and no way becomes (k)noway',
+  fileBase: 'knoway-glass',
+  duration: 2.5,
+  palette: 'dark',
+  palettes: ['dark'],
+  toggle: 'glass',
+  score: SCORE,
+  layouts: {
+    s1: { ids: TEXT, gap: GAP, sw: true },
+    s2: { ids: [...MARK, ...TEXT], gap: GAP, sw: true },
+    f:  { ids: [...MARK, ...TEXT], sw: true },
+  },
+  frame,
+});
+}
+</script>
+</body>
+</html>

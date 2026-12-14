@@ -15,20 +15,11 @@
 <script src="engine.js"></script>
 <script>
 {
-/* (k)noway logo animation: 2.5 s, NO WAY → (K)NO WAY → (K)NOWAY.
-   Everything here is the timeline; drawing and export live in engine.js. */
-const { bezier, prog, MARK, TEXT } = Knoway;
+/* (k)noway logo animation: 2.5 s, no way → (k)no way → (k)noway.
+   This file is the timeline and the sound score; drawing and export live in engine.js. */
+const { bezier, prog, wordMotion, MARK, TEXT } = Knoway;
 
-const ease = {
-  io:   bezier(0.75, 0, 0.25, 1),   // snappy in-out
-  w:    bezier(0.80, 0, 0.10, 1),   // the W: quick launch, precise landing
-  out:  bezier(0.20, 0.8, 0.2, 1),  // scale-in
-};
-const GAP = 52;          // word space in "no way", logo units: the distance the w crosses
-const K_TRAVEL = 160;    // how far the (k) slides in from
-const K_STAGGER = 0.035; // ")" leads, then "k", then "("
-const SEP = 10;          // "ay" flinches right as the w breaks away
-
+const GAP = 52;   // word space in "no way", logo units: the distance the w crosses
 const TL = {
   appear:  [0.00, 0.40],   // no way, subtle scale-in
   kIn:     [0.40, 0.80],   // (k) slides in, no way makes room
@@ -38,39 +29,33 @@ const TL = {
   aMove:   [0.92, 1.50],   // a closes the gap…
   yMove:   [0.98, 1.58],   // …y a beat later; locked by 1.6, held to 2.5
 };
-const P3 = { p1: 'noShift', k: 'noShift', p2: 'noShift', n: 'noShift', o: 'noShift', w: 'wMove', a: 'aMove', y: 'yMove' };
-const K_ORDER = ['p2', 'k', 'p1'];
+const out = bezier(0.20, 0.8, 0.2, 1);
 
-function frame(t, { s1, s2, f }) {
-  const glyphs = {};
-  for (const id of [...MARK, ...TEXT]) {
-    const e3 = (id === 'w' ? ease.w : ease.io)(prog(t, TL[P3[id]]));
-    let x, alpha = 1;
-    if (MARK.includes(id)) {
-      const p = prog(t, [TL.kIn[0] + K_ORDER.indexOf(id) * K_STAGGER, TL.kIn[1]]);
-      x = s2.x[id] - K_TRAVEL * (1 - ease.io(p)) + (f.x[id] - s2.x[id]) * e3;
-      alpha = Math.min(1, p / 0.4);
-    } else {
-      const e2 = ease.io(prog(t, TL.kIn));
-      x = s1.x[id] + (s2.x[id] - s1.x[id]) * e2 + (f.x[id] - s2.x[id]) * e3;
-      if (id === 'a' || id === 'y') x += SEP * ease.io(prog(t, TL.sep)) * (1 - e3);
-    }
-    glyphs[id] = { x, alpha };
-  }
-  return { scale: 0.94 + 0.06 * ease.out(prog(t, TL.appear)), alpha: prog(t, [0, 0.08]), glyphs };
-}
+/* Sound: every cue sits on a visible event (times are when the motion visibly lands). */
+const SCORE = [
+  { type: 'pop',    at: 0.00, gain: 0.30 },                                     // no way appears
+  { type: 'whoosh', at: 0.36, dur: 0.40, f0: 400,  f1: 1800, gain: 0.20 },      // (k) slides in
+  { type: 'tick',   at: 0.70, gain: 0.30, tone: 2300, seed: 3 },                // (k) lands
+  { type: 'tick',   at: 0.84, gain: 0.12, tone: 3400, seed: 4 },                // w breaks away
+  { type: 'whoosh', at: 0.84, dur: 0.40, f0: 2600, f1: 700, gain: 0.22, seed: 8 }, // w travels left
+  { type: 'tick',   at: 1.20, gain: 0.34, tone: 2000, seed: 6 },                // w docks
+  { type: 'tick',   at: 1.36, gain: 0.16, tone: 2500, seed: 7 },                // a
+  { type: 'tick',   at: 1.44, gain: 0.12, tone: 2800, seed: 9 },                // y
+  { type: 'chime',  at: 1.52, gain: 0.15 },                                     // lockup resolves
+];
 
 Knoway.mount({
   label: 'no way becomes (k)noway',
   fileBase: 'knoway',
   duration: 2.5,
   palette: 'brand',
+  score: SCORE,
   layouts: {
     s1: { ids: TEXT, gap: GAP },               // no way
     s2: { ids: [...MARK, ...TEXT], gap: GAP }, // (k)no way
     f:  { ids: [...MARK, ...TEXT] },           // (k)noway, exactly as in logo.svg
   },
-  frame,
+  frame: (t, L) => ({ scale: 0.94 + 0.06 * out(prog(t, TL.appear)), alpha: prog(t, [0, 0.08]), glyphs: wordMotion(t, L, TL) }),
 });
 }
 </script>
