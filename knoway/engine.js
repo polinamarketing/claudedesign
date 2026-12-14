@@ -278,6 +278,7 @@ main{min-height:100%;display:flex;flex-direction:column;justify-content:center;g
 .stage{aspect-ratio:var(--ar);position:relative}
 .stage svg,.stage canvas{display:block;width:100%;height:100%}
 .stage canvas{position:absolute;inset:0;pointer-events:none}
+.stage svg.measure{visibility:hidden}
 .bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px}
 button{font:600 14px/1 Inter,system-ui,sans-serif;color:var(--ink);background:#1b1b1b;border:0;border-radius:999px;height:44px;padding:0 16px;cursor:pointer}
 button:hover{background:#262626}
@@ -305,20 +306,20 @@ const PAUSE = 'M3 2h3.5v12H3zM9.5 2H13v12H9.5z', PLAY = 'M4 2l10 6-10 6z';
 /* ================================================================= */
 function mount(cfg) {
   const NS = 'http://www.w3.org/2000/svg';
-  const pals = cfg.palettes || Object.keys(PALETTES);
-  const st = { fmt: cfg.format || '16x9', pal: cfg.palette || pals[0] };
+  const pals = cfg.palettes || Object.keys(PALETTES), fmts = cfg.formats || Object.keys(FORMATS);
+  const st = { fmt: cfg.format || fmts[0], pal: cfg.palette || pals[0] };
   const hasSound = !!(cfg.score && cfg.score.length);
   const style = document.createElement('style'); style.textContent = CSS; document.head.appendChild(style);
   const app = document.getElementById('app');
   app.innerHTML = `
-  <div class="stage"><svg id="kv" role="img" aria-label="${cfg.label}"></svg>${cfg.toggle ? '<canvas id="ov" aria-hidden="true"></canvas>' : ''}</div>
+  <div class="stage"><svg id="kv" role="img" aria-label="${cfg.label}"${cfg.draw ? ' class="measure"' : ''}></svg>${cfg.toggle || cfg.draw ? '<canvas id="ov" aria-hidden="true"></canvas>' : ''}</div>
   <div class="bar">
     <button id="play" class="icon" aria-label="Pause" title="Play / pause (Space)"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path id="playIcon" fill="currentColor" d="${PAUSE}"/></svg></button>
     <button id="replay" title="Replay (R)">Replay</button>
     <div class="scrub"><input id="scrub" type="range" min="0" step="0.001" aria-label="Timeline"><span id="time" class="time"></span></div>
     <label class="chk"><input id="loop" type="checkbox" checked> Loop</label>
     ${hasSound ? '<button id="sound" aria-pressed="true" title="Sound (M)">Sound on</button>' : ''}
-    <div class="seg" role="group" aria-label="Format">${Object.entries(FORMATS).map(([k, f]) => `<button data-fmt="${k}" aria-pressed="${k === st.fmt}">${f.label}</button>`).join('')}</div>
+    ${fmts.length > 1 ? `<div class="seg" role="group" aria-label="Format">${fmts.map(k => `<button data-fmt="${k}" aria-pressed="${k === st.fmt}">${FORMATS[k].label}</button>`).join('')}</div>` : ''}
     ${pals.length > 1 ? `<div class="seg" role="group" aria-label="Colours">${pals.map(k => `<button data-pal="${k}" aria-pressed="${k === st.pal}">${PALETTES[k].label}</button>`).join('')}</div>` : ''}
     <div class="exp"><button id="mp4" class="go">Export MP4</button><button id="gif">Export GIF</button></div>
     <div id="status" class="status" aria-live="polite"></div>
@@ -372,6 +373,8 @@ function mount(cfg) {
   const scaleFor = f => f.fit * f.W / maxW;
 
   /* --- drawing --- */
+  // Custom-draw pages (cfg.draw) render the whole frame themselves on canvas, with this kit.
+  const kit = { LOGO, paths, BB, CY, L, MARK, TEXT, ALL, palette: () => PALETTES[st.pal], mix, rgba };
   const colourOf = id => PALETTES[st.pal][MARK.includes(id) ? 'mark' : 'ink'];
   function toWorld(ctx, f, s) {
     ctx.translate(f.W / 2, f.H / 2); ctx.scale(scaleFor(f) * s.scale, scaleFor(f) * s.scale); ctx.translate(0, -CY);
@@ -386,6 +389,13 @@ function mount(cfg) {
   }
   function renderPreview(s) {
     const f = FORMATS[st.fmt];
+    if (cfg.draw) {
+      const r = ov.getBoundingClientRect(), d = devicePixelRatio || 1;
+      const w = Math.round(r.width * d), h = Math.round(r.height * d);
+      if (ov.width !== w || ov.height !== h) { ov.width = w; ov.height = h; }
+      cfg.draw(octx, s, f, kit, w / f.W);
+      return;
+    }
     world.setAttribute('transform', `translate(${f.W / 2} ${f.H / 2}) scale(${(scaleFor(f) * s.scale).toFixed(5)}) translate(0 ${-CY})`);
     world.setAttribute('opacity', s.alpha.toFixed(4));
     clipRect.setAttribute('x', s.markClip != null ? s.markClip.toFixed(3) : -1e5);
@@ -407,6 +417,7 @@ function mount(cfg) {
     }
   }
   function drawCanvas(ctx, s, f = FORMATS[st.fmt], k = 1) {
+    if (cfg.draw) { cfg.draw(ctx, s, f, kit, k); return; }
     ctx.setTransform(k, 0, 0, k, 0, 0);
     ctx.globalAlpha = 1; ctx.fillStyle = PALETTES[st.pal].bg; ctx.fillRect(0, 0, f.W, f.H);
     toWorld(ctx, f, s);
