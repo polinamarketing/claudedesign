@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>(k)noway glass capsule toggle</title>
-<meta name="claude:search" content="A 2.5 second brand animation for (k)noway in which the wordmark lives inside a glass capsule toggle switch. An oversized transparent glass knob slides from left to right across the capsule, magnifying the letters like a lens, as the pink light turns lime and no way inside the capsule becomes (k)noway. Sound design, replay, MP4 and GIF export.">
+<meta name="claude:search" content="A 2.5 second brand animation for (k)noway in which the wordmark lives inside a glass capsule toggle switch. An oversized transparent glass knob slides from left to right across the capsule, magnifying the letters like a lens, as the pink light turns lime and the phrase inside the capsule crossfades from no way to (k)noway. Sound design, replay, MP4 and GIF export.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600&display=swap" rel="stylesheet">
@@ -17,10 +17,11 @@
 {
 /* (k)noway glass capsule: the wordmark lives INSIDE the toggle.
    A long glass capsule holds the type; an oversized glass knob slides from left (pink, OFF)
-   to right (lime, ON), magnifying the letters it passes over like a real lens, while
-   no way → (k)noway transforms inside the glass. 2.5 s, drawn entirely on canvas.
+   to right (lime, ON), magnifying the letters it passes over like a real lens. The type never
+   moves: "no way" and "(k)noway" are two complete, static phrases that swap with one quick
+   crossfade while the knob crosses. 2.5 s, drawn entirely on canvas.
    Stage units are px on the 1920×1080 frame. */
-const { bezier, prog, wordMotion, EASE } = Knoway;
+const { bezier, prog, EASE } = Knoway;
 
 /* ---------- geometry ---------- */
 const CAP = { cx: 960, cy: 540, w: 1320, h: 250 };      // the capsule
@@ -39,32 +40,23 @@ const TEXT_OFF = textCentre(0), TEXT_ON = textCentre(1);
 const ease = { glide: bezier(0.65, 0, 0.25, 1), out: bezier(0.2, 0.8, 0.2, 1) };
 const ARRIVE = 1.12;   // the knob seats on the right
 const TL = {
-  appear:  [0.00, 0.30],
-  slide:   [0.50, 1.20],   // knob glides left → right; the text crosses the other way, under the lens
+  appear:  [0.00, 0.30],   // pink OFF toggle with "no way"
+  slide:   [0.50, 1.20],   // knob glides left → right
   colour:  [0.62, 1.12],   // pink → lime
-  pulse:   [ARRIVE, 1.60], // light swells as it seats
-  kIn:     [0.80, 1.15],   // (k) slides in inside the glass
-  sep:     [1.05, 1.15],
-  wMove:   [1.10, 1.50],   // the w joins no
-  noShift: [1.10, 1.56],
-  aMove:   [1.18, 1.62],
-  yMove:   [1.24, 1.70],   // locked by 1.7, held to 2.5
+  fadeOut: [0.78, 0.90],   // "no way" → "(k)noway": one quick crossfade, mid-glide;
+  fadeIn:  [0.85, 1.00],   //   the old phrase leaves a touch early so the two never stack
+  pulse:   [ARRIVE, 1.60], // light swells as it seats; lime ON held to 2.5
 };
 
 const SCORE = [
-  { type: 'pop',     at: 0.00, gain: 0.20, f0: 520, f1: 300 },
+  { type: 'pop',     at: 0.00, gain: 0.20, f0: 520, f1: 300 },                                // toggle appears
   { type: 'whoosh',  at: 0.50, dur: 0.66, f0: 500, f1: 2600, q: 1.8, gain: 0.12, seed: 12 },  // the glide
-  { type: 'tick',    at: 1.08, gain: 0.18, tone: 2300, seed: 3 },                             // (k) lands
   { type: 'glass',   at: ARRIVE, gain: 0.95 },                                                // knob seats
-  { type: 'shimmer', at: ARRIVE + 0.01, gain: 0.06 },
-  { type: 'whoosh',  at: 1.10, dur: 0.32, f0: 2600, f1: 700, gain: 0.15, seed: 8 },           // w travels
-  { type: 'tick',    at: 1.40, gain: 0.28, tone: 2000, seed: 6 },                             // w docks
-  { type: 'tick',    at: 1.53, gain: 0.13, tone: 2500, seed: 7 },
-  { type: 'tick',    at: 1.61, gain: 0.10, tone: 2800, seed: 9 },
-  { type: 'chime',   at: 1.64, gain: 0.13, notes: [783.99, 1174.66] },
+  { type: 'shimmer', at: ARRIVE + 0.01, gain: 0.06 },                                         // light pulse
+  { type: 'chime',   at: ARRIVE + 0.08, gain: 0.12, notes: [783.99, 1174.66] },               // ON
 ];
 
-function frame(t, L) {
+function frame(t) {
   const pos = ease.glide(prog(t, TL.slide));
   const vel = (ease.glide(prog(t + 0.005, TL.slide)) - ease.glide(prog(t - 0.005, TL.slide))) / 0.01;
   const pp = prog(t, TL.pulse);
@@ -74,8 +66,8 @@ function frame(t, L) {
     pos, stretch: Math.min(0.07, vel * 0.02),
     on: EASE.io(prog(t, TL.colour)),
     pulse: pp > 0 && pp < 1 ? Math.sin(Math.PI * Math.min(1, pp * 2.2)) * (1 - pp) : 0,
-    textX: TEXT_OFF + (TEXT_ON - TEXT_OFF) * pos,
-    glyphs: wordMotion(t, L, TL),
+    outA: 1 - EASE.io(prog(t, TL.fadeOut)),
+    inB: EASE.io(prog(t, TL.fadeIn)),
   };
 }
 
@@ -126,22 +118,25 @@ function drawScene(c, s, kit, k) {
   c.fillStyle = '#000'; c.fill('evenodd');
   c.restore();
 
-  // the wordmark, inside the glass
-  c.save();
-  c.translate(s.textX, CAP.cy); c.scale(TEXT_SCALE, TEXT_SCALE); c.translate(0, -kit.CY);
-  for (const pass of [0, 1]) {
-    for (const id of kit.ALL) {
-      const gl = s.glyphs[id]; if (!gl || gl.alpha <= 0) continue;
-      const mark = kit.MARK.includes(id);
-      c.save();
-      c.globalAlpha = s.alpha * gl.alpha * (pass ? 1 : 0.4);
-      if (!pass) { c.shadowColor = rgba(mark ? P.on : col, 0.55); c.shadowBlur = 14 * k * TEXT_SCALE; }
-      c.fillStyle = mark ? P.mark : P.ink;
-      c.translate(gl.x, kit.LOGO[id].oy); c.fill(kit.paths[id]);
-      c.restore();
+  // the wordmark, inside the glass: two static phrases, crossfaded as wholes
+  for (const [layout, x, a] of [[kit.L.s1, TEXT_OFF, s.outA], [kit.L.f, TEXT_ON, s.inB]]) {
+    if (a <= 0) continue;
+    c.save();
+    c.translate(x, CAP.cy); c.scale(TEXT_SCALE, TEXT_SCALE); c.translate(0, -kit.CY);
+    const ids = layout === kit.L.s1 ? kit.TEXT : kit.ALL;
+    for (const pass of [0, 1]) {
+      for (const id of ids) {
+        const mark = kit.MARK.includes(id);
+        c.save();
+        c.globalAlpha = s.alpha * a * (pass ? 1 : 0.4);
+        if (!pass) { c.shadowColor = rgba(mark ? P.on : col, 0.55); c.shadowBlur = 14 * k * TEXT_SCALE; }
+        c.fillStyle = mark ? P.mark : P.ink;
+        c.translate(layout.x[id], kit.LOGO[id].oy); c.fill(kit.paths[id]);
+        c.restore();
+      }
     }
+    c.restore();
   }
-  c.restore();
 
   // top sheen
   g = c.createLinearGradient(0, CAP.cy - CAP.h / 2, 0, CAP.cy - CAP.h * 0.05);
@@ -223,9 +218,8 @@ Knoway.mount({
   palette: 'dark', palettes: ['dark'], formats: ['16x9'],
   score: SCORE,
   layouts: {
-    s1: { ids: Knoway.TEXT, gap: 52 },
-    s2: { ids: [...Knoway.MARK, ...Knoway.TEXT], gap: 52 },
-    f:  { ids: [...Knoway.MARK, ...Knoway.TEXT] },
+    s1: { ids: Knoway.TEXT, gap: 52 },          // "no way", centred on its own
+    f:  { ids: [...Knoway.MARK, ...Knoway.TEXT] }, // "(k)noway", exactly as in logo.svg
   },
   frame,
   draw,
