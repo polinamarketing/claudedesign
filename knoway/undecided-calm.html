@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>(k)noway undecided toggle, calm</title>
+<meta name="claude:search" content="A 2.2 second glass capsule toggle that cannot decide: the knob snaps from pink no way to lime (k)noway and back, then drifts to the middle of the track and hesitates there with a slight wobble while the text fades and the glass turns neutral. Text inside the capsule, swaps instantly. Sound, replay, 24 fps MP4 and GIF export.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600&display=swap" rel="stylesheet">
+</head>
+<body>
+<main id="app"></main>
+<script src="logo-data.js"></script>
+<script src="engine.js"></script>
+<script>
+{
+/* (k)noway undecided toggle: the switch cannot make up its mind. 2.2 s, 24 fps.
+   OFF "no way" → snaps ON "(k)noway" → snaps back OFF → drifts to the middle of the track,
+   where it stops and hesitates with a slight wobble while the text fades and the glass
+   turns neutral. Text swaps instantly as a whole phrase; letters never move.
+   Same glass capsule and lens as capsule.html. Stage units are px on the 1920×1080 frame. */
+const { bezier, prog, EASE } = Knoway;
+
+/* ---------- geometry ---------- */
+const CAP = { cx: 960, cy: 540, w: 1320, h: 250 };      // the capsule
+const KNOB = 142;                                         // knob radius: a bit taller than the capsule
+const TEXT_SCALE = 1.32;                                  // logo units → px (x-height ≈ 90 px)
+const GAP_KNOB = 40, PAD_END = 74;                        // space between knob and text, text and the capsule's far end
+const capL = CAP.cx - CAP.w / 2, capR = CAP.cx + CAP.w / 2;
+const knobX = pos => capL + CAP.h / 2 + pos * (CAP.w - CAP.h);
+// The text is centred in the space beside the knob: on the right when OFF, on the left when ON.
+const textCentre = pos => pos < 0.5
+  ? (knobX(0) + KNOB + GAP_KNOB + capR - PAD_END) / 2
+  : (capL + PAD_END + knobX(1) - KNOB - GAP_KNOB) / 2;
+const TEXT_OFF = textCentre(0), TEXT_ON = textCentre(1);
+
+/* ---------- timeline ---------- */
+// Calm version: one snap only. Still OFF → one smooth snap ON → still → slowly drifts back
+// and stops dead centre → one small, gentle hesitation.
+const backOut = (c1 => p => 1 + (c1 + 1) * (p - 1) ** 3 + c1 * (p - 1) ** 2)(0.8);   // ~2.3% overshoot
+const ease = { soft: bezier(0.45, 0, 0.25, 1) };
+const TL = {
+  snap:    [0.60, 0.92],   // the only snap: knob slides right, lands with a slight overshoot
+  drift:   [1.20, 1.60],   // slowly back toward the left, stopping exactly in the middle
+  fade:    [1.20, 1.38],   // text fades as it changes its mind
+  neutral: [1.20, 1.60],   // tint drains to a soft neutral
+  wobble:  [1.64, 2.14],   // one small hesitation, then still
+};
+const SWAP_ON = 0.68;      // the knob crosses the middle of its snap
+const DURATION = 2.2;
+
+function knobPos(t) {
+  if (t < TL.snap[0]) return 0;
+  if (t < TL.drift[0]) return backOut(prog(t, TL.snap));
+  const base = 1 - 0.5 * ease.soft(prog(t, TL.drift));
+  // one full sway, eased in and out so it starts and ends at rest
+  const w = prog(t, TL.wobble);
+  return base + (w > 0 && w < 1 ? 0.014 * Math.sin(2 * Math.PI * w) * Math.sin(Math.PI * w) : 0);
+}
+
+const SCORE = [
+  { type: 'glass',   at: 0.71, gain: 0.8 },                                                   // the snap lands
+  { type: 'shimmer', at: 0.72, gain: 0.04 },
+  { type: 'whoosh',  at: 1.20, dur: 0.42, f0: 900, f1: 420, q: 1.4, gain: 0.06, seed: 21 },     // slow slide back
+  { type: 'tick',    at: 1.60, gain: 0.07, tone: 1300, seed: 4 },                               // stops in the middle
+  { type: 'creak',   at: 1.66, dur: 0.45, gain: 0.035 },                                        // hesitation
+];
+
+function frame(t) {
+  const pos = knobPos(t);
+  const vel = (knobPos(t + 0.004) - knobPos(t - 0.004)) / 0.008;
+  const on = t >= SWAP_ON;
+  const landing = prog(t, [0.71, 1.05]);
+  return {
+    scale: 1, alpha: 1,
+    pos, stretch: Math.min(0.06, Math.abs(vel) * 0.015),
+    on: EASE.io(prog(t, [SWAP_ON - 0.03, SWAP_ON + 0.06])),
+    neutral: EASE.io(prog(t, TL.neutral)),
+    pulse: landing > 0 && landing < 1 ? Math.sin(Math.PI * Math.min(1, landing * 2.2)) * (1 - landing) * 0.8 : 0,
+    outA: on ? 0 : 1,                                  // "no way"
+    inB: on ? 1 - EASE.io(prog(t, TL.fade)) : 0,      // "(k)noway"
+  };
+}
+
+/* ---------- drawing ---------- */
+const layers = new WeakMap();   // offscreen scene per target canvas (the lens magnifies it)
+function layerFor(ctx) {
+  let c = layers.get(ctx);
+  if (!c || c.width !== ctx.canvas.width || c.height !== ctx.canvas.height) {
+    c = document.createElement('canvas'); c.width = ctx.canvas.width; c.height = ctx.canvas.height;
+    layers.set(ctx, c);
+  }
+  return c;
+}
+const capsule = c => { c.beginPath(); c.roundRect(capL, CAP.cy - CAP.h / 2, CAP.w, CAP.h, CAP.h / 2); };
+const NEUTRAL = '#d9d9d9';   // the undecided glass: no brand colour at all
+const stateColour = (P, e, n = 0) => Knoway_mix(Knoway_mix(Knoway_mix(P.off, P.on, e), '#ffffff', 0.4 * Math.sin(Math.PI * e)), NEUTRAL, n);
+let Knoway_mix, rgba;
+
+function drawScene(c, s, kit, k) {
+  const P = kit.palette(), col = stateColour(P, s.on, s.neutral), kx = knobX(s.pos);
+  c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
+  if (P.bg) { c.fillStyle = P.bg; c.fillRect(0, 0, c.canvas.width, c.canvas.height); } else c.clearRect(0, 0, c.canvas.width, c.canvas.height);
+  c.setTransform(k, 0, 0, k, 0, 0);
+  c.translate(CAP.cx, CAP.cy); c.scale(s.scale, s.scale); c.translate(-CAP.cx, -CAP.cy);
+  c.globalAlpha = s.alpha;
+
+  // outer glow
+  c.save(); c.shadowColor = rgba(col, 0.34 + 0.3 * s.pulse); c.shadowBlur = (70 + 50 * s.pulse) * k;
+  c.fillStyle = rgba(col, 0.06); capsule(c); c.fill(); c.restore();
+
+  // frosted glass body
+  let g = c.createLinearGradient(0, CAP.cy - CAP.h / 2, 0, CAP.cy + CAP.h / 2);
+  g.addColorStop(0, 'rgba(255,255,255,0.10)'); g.addColorStop(0.5, 'rgba(255,255,255,0.035)'); g.addColorStop(1, 'rgba(255,255,255,0.07)');
+  c.fillStyle = g; capsule(c); c.fill();
+
+  c.save(); capsule(c); c.clip();
+  // coloured light inside the glass, strongest around the knob
+  c.globalCompositeOperation = 'lighter';
+  c.fillStyle = rgba(col, 0.025 + 0.03 * s.pulse); c.fillRect(capL, CAP.cy - CAP.h, CAP.w, CAP.h * 2);
+  g = c.createRadialGradient(kx, CAP.cy, 0, kx, CAP.cy, CAP.h * 1.25);
+  g.addColorStop(0, rgba(col, 0.62 + 0.25 * s.pulse)); g.addColorStop(0.35, rgba(col, 0.22)); g.addColorStop(1, rgba(col, 0));
+  c.fillStyle = g; c.fillRect(capL, CAP.cy - CAP.h, CAP.w, CAP.h * 2);
+  c.globalCompositeOperation = 'source-over';
+  // soft inner shadow along the top edge: the glass has thickness
+  c.save();
+  c.shadowColor = 'rgba(0,0,0,0.55)'; c.shadowBlur = 26 * k; c.shadowOffsetY = 9 * k;
+  c.beginPath(); c.rect(capL - 300, CAP.cy - CAP.h - 300, CAP.w + 600, CAP.h * 2 + 600);
+  c.roundRect(capL, CAP.cy - CAP.h / 2, CAP.w, CAP.h, CAP.h / 2);
+  c.fillStyle = '#000'; c.fill('evenodd');
+  c.restore();
+
+  // the wordmark, inside the glass: two static phrases, each shown or hidden as a whole
+  for (const [layout, x, a] of [[kit.L.s1, TEXT_OFF, s.outA], [kit.L.f, TEXT_ON, s.inB]]) {
+    if (a <= 0) continue;
+    c.save();
+    c.translate(x, CAP.cy); c.scale(TEXT_SCALE, TEXT_SCALE); c.translate(0, -kit.CY);
+    const ids = layout === kit.L.s1 ? kit.TEXT : kit.ALL;
+    for (const pass of [0, 1]) {
+      for (const id of ids) {
+        const mark = kit.MARK.includes(id);
+        c.save();
+        c.globalAlpha = s.alpha * a * (pass ? 1 : 0.4);
+        if (!pass) { c.shadowColor = rgba(mark ? P.on : col, 0.55); c.shadowBlur = 14 * k * TEXT_SCALE; }
+        c.fillStyle = mark ? P.mark : P.ink;
+        c.translate(layout.x[id], kit.LOGO[id].oy); c.fill(kit.paths[id]);
+        c.restore();
+      }
+    }
+    c.restore();
+  }
+
+  // top sheen
+  g = c.createLinearGradient(0, CAP.cy - CAP.h / 2, 0, CAP.cy - CAP.h * 0.05);
+  g.addColorStop(0, 'rgba(255,255,255,0.16)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  c.fillStyle = g; c.beginPath(); c.roundRect(capL + 14, CAP.cy - CAP.h / 2 + 8, CAP.w - 28, CAP.h * 0.42, CAP.h * 0.21); c.fill();
+  c.restore();
+
+  // rim light
+  g = c.createLinearGradient(0, CAP.cy - CAP.h / 2, 0, CAP.cy + CAP.h / 2);
+  g.addColorStop(0, 'rgba(255,255,255,0.46)'); g.addColorStop(0.45, 'rgba(255,255,255,0.05)'); g.addColorStop(1, rgba(col, 0.35));
+  c.strokeStyle = g; c.lineWidth = 2; c.beginPath(); c.roundRect(capL + 1, CAP.cy - CAP.h / 2 + 1, CAP.w - 2, CAP.h - 2, CAP.h / 2 - 1); c.stroke();
+  c.globalAlpha = 1;
+}
+
+function drawKnob(c, s, kit, k, scene) {
+  const P = kit.palette(), col = stateColour(P, s.on, s.neutral), kx = knobX(s.pos), cy = CAP.cy, R = KNOB;
+  c.setTransform(k, 0, 0, k, 0, 0);
+  c.translate(CAP.cx, CAP.cy); c.scale(s.scale, s.scale); c.translate(-CAP.cx, -CAP.cy);
+  c.globalAlpha = s.alpha;
+  c.translate(kx, cy); c.scale(1 + s.stretch, 1 - s.stretch * 0.6); c.translate(-kx, -cy);
+
+  // contact shadow and coloured glow
+  let g = c.createRadialGradient(kx, cy + R * 0.78, 0, kx, cy + R * 0.78, R * 0.95);
+  g.addColorStop(0, 'rgba(0,0,0,0.55)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+  c.save(); c.translate(kx, cy + R * 0.78); c.scale(1, 0.32); c.translate(-kx, -(cy + R * 0.78));
+  c.fillStyle = g; c.beginPath(); c.arc(kx, cy + R * 0.78, R * 0.95, 0, 7); c.fill(); c.restore();
+  c.save(); c.shadowColor = rgba(col, 0.5 + 0.3 * s.pulse); c.shadowBlur = (55 + 40 * s.pulse) * k;
+  c.fillStyle = rgba(col, 0.10); c.beginPath(); c.arc(kx, cy, R, 0, 7); c.fill(); c.restore();
+
+  // lens: the scene behind, magnified and refracted inside the knob
+  c.save(); c.beginPath(); c.arc(kx, cy, R - 1, 0, 7); c.clip();
+  c.translate(kx, cy); c.scale(1.16, 1.16); c.translate(-kx, -cy);
+  c.translate(CAP.cx, CAP.cy); c.scale(1 / s.scale, 1 / s.scale); c.translate(-CAP.cx, -CAP.cy);
+  c.scale(1 / k, 1 / k);
+  c.drawImage(scene, 0, 0);
+  c.restore();
+
+  // glass body: clear centre, thicker tinted edge, frosted top, coloured caustic at the bottom
+  g = c.createRadialGradient(kx, cy, 0, kx, cy, R);
+  g.addColorStop(0, 'rgba(255,255,255,0.03)'); g.addColorStop(0.7, 'rgba(255,255,255,0.03)');
+  g.addColorStop(0.93, rgba(col, 0.30)); g.addColorStop(1, rgba(mixW(col), 0.55));
+  c.fillStyle = g; c.beginPath(); c.arc(kx, cy, R, 0, 7); c.fill();
+  g = c.createLinearGradient(0, cy - R, 0, cy + R);
+  g.addColorStop(0, 'rgba(255,255,255,0.14)'); g.addColorStop(0.45, 'rgba(255,255,255,0)'); g.addColorStop(1, rgba(col, 0.10));
+  c.fillStyle = g; c.beginPath(); c.arc(kx, cy, R, 0, 7); c.fill();
+  c.save();
+  c.shadowColor = rgba(col, 0.9); c.shadowBlur = 14 * k;
+  c.strokeStyle = rgba(mixW(col), 0.75); c.lineWidth = 3.5; c.lineCap = 'round';
+  c.beginPath(); c.arc(kx, cy, R * 0.9, Math.PI * 0.22, Math.PI * 0.78); c.stroke();
+  c.restore();
+
+  // rim (fresnel) and specular highlights
+  g = c.createLinearGradient(kx - R, cy - R, kx + R, cy + R);
+  g.addColorStop(0, 'rgba(255,255,255,0.85)'); g.addColorStop(0.5, 'rgba(255,255,255,0.12)'); g.addColorStop(1, 'rgba(255,255,255,0.45)');
+  c.strokeStyle = g; c.lineWidth = 2.5; c.beginPath(); c.arc(kx, cy, R - 1.25, 0, 7); c.stroke();
+  g = c.createLinearGradient(0, cy - R * 0.85, 0, cy - R * 0.25);
+  g.addColorStop(0, 'rgba(255,255,255,0.42)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  c.fillStyle = g; c.beginPath(); c.ellipse(kx - R * 0.08, cy - R * 0.54, R * 0.64, R * 0.3, 0, 0, 7); c.fill();
+  g = c.createRadialGradient(kx - R * 0.45, cy - R * 0.42, 0, kx - R * 0.45, cy - R * 0.42, R * 0.13);
+  g.addColorStop(0, 'rgba(255,255,255,0.9)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  c.fillStyle = g; c.beginPath(); c.arc(kx - R * 0.45, cy - R * 0.42, R * 0.13, 0, 7); c.fill();
+  c.globalAlpha = 1;
+}
+const mixW = col => Knoway_mix(col, '#ffffff', 0.35);
+
+function draw(ctx, s, f, kit, k) {
+  Knoway_mix = kit.mix; rgba = kit.rgba;
+  const scene = layerFor(ctx), sc = scene.getContext('2d');
+  drawScene(sc, s, kit, k);
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1;
+  ctx.drawImage(scene, 0, 0);
+  ctx.save(); drawKnob(ctx, s, kit, k, scene); ctx.restore();
+}
+
+Knoway.mount({
+  label: 'A glass capsule switch that cannot decide between no way and (k)noway',
+  fileBase: 'knoway-undecided-calm',
+  duration: DURATION,
+  fps: 24,
+  palette: 'dark', palettes: ['dark', 'clear'], formats: ['16x9'],
+  score: SCORE,
+  layouts: {
+    s1: { ids: Knoway.TEXT, gap: 52 },             // "no way"
+    f:  { ids: [...Knoway.MARK, ...Knoway.TEXT] }, // "(k)noway"
+  },
+  frame,
+  draw,
+});
+}
+</script>
+</body>
+</html>
